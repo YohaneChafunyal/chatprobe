@@ -1,0 +1,28 @@
+name: ci
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y libcairo2 fonts-dejavu-core
+      - run: python -m pip install -e . pytest
+      - run: python -m pytest -q
+      - run: chartprobe rebuild-check
+      - run: chartprobe selfcheck --n 200
+      - run: chartprobe demo --out demo_run
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: demo_run/report }
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions: { pages: write, id-token: write }
+    environment:
+      name: github-pages
+      url: ${{ steps.d.outputs.page_url }}
+    steps:
+      - id: d
+        uses: actions/deploy-pages@v4
