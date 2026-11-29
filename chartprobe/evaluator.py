@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
-from tenacity import retry, stop_after_attempt, wait_exponential
+from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from .factors import FACTORS
 from .pairs import read_jl
@@ -196,7 +196,14 @@ def score(item: dict, parsed) -> bool:
         return False
 
 
-@retry(wait=wait_exponential(multiplier=1, min=1, max=30), stop=stop_after_attempt(5), reraise=True)
+def _transient(exc: BaseException) -> bool:
+    """Retry rate limits, timeouts and server errors; fail fast on wrong model / bad key / bad request."""
+    code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+    return not (isinstance(code, int) and code in (400, 401, 403, 404))
+
+
+@retry(retry=retry_if_exception(_transient), wait=wait_exponential(multiplier=1, min=1, max=30),
+       stop=stop_after_attempt(5), reraise=True)
 def _call(adapter: ModelAdapter, png: bytes, prompt: str) -> str:
     return adapter.ask(png, prompt)
 
