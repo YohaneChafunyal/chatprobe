@@ -1,0 +1,36 @@
+name: evaluate
+on:
+  workflow_dispatch:
+    inputs:
+      n_trials:
+        description: "Number of trials (~19 charts each, per model)"
+        default: "10"
+      models:
+        description: "Space-separated provider:model list"
+        default: "gemini:gemini-2.0-flash"
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y libcairo2 fonts-dejavu-core
+      - run: python -m pip install -e ".[all]"
+      - env:
+          NT: ${{ inputs.n_trials }}
+        run: chartprobe generate --n-trials "$NT" --seed 123 --out data/
+      - run: chartprobe verify --data data/
+      - env:
+          MODELS: ${{ inputs.models }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: chartprobe evaluate --data data/ --models $MODELS
+      - run: chartprobe report --data data/ --out report/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: real-run
+          path: |
+            data/
+            report/
