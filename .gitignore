@@ -1,0 +1,6 @@
+data/
+report/
+demo_run/
+__pycache__/
+*.egg-info/
+.pytest_cache/

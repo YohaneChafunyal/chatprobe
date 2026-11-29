@@ -1,0 +1,269 @@
+"""Model adapters, on-disk caching, scoring against the VERIFIER's recovered answers."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import re
+import threading
+import time
+from abc import ABC, abstractmethod
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import numpy as np
+from tenacity import retry, stop_after_attempt, wait_exponential
+
+from .factors import FACTORS
+from .pairs import read_jl
+from .render import svg_to_png
+
+RETRY_SUFFIX = '\n\nYour previous reply was not valid JSON. Reply with ONLY the JSON object.'
+
+
+class ModelAdapter(ABC):
+    name: str
+
+    @abstractmethod
+    def ask(self, image_png: bytes, prompt: str) -> str: ...
+
+    def pop_usage(self):
+        return getattr(self, "_usage", threading.local()).__dict__.pop("v", None)
+
+    def _set_usage(self, tin, tout):
+        if not hasattr(self, "_usage"):
+            self._usage = threading.local()
+        self._usage.v = (tin, tout)
+
+
+def _need_key(*names: str) -> str:
+    for n in names:
+        if os.environ.get(n):
+            return os.environ[n]
+    raise RuntimeError(f"set one of these environment variables: {', '.join(names)}")
+
+
+class AnthropicAdapter(ModelAdapter):
+    def __init__(self, model: str):
+        import anthropic  # lazy
+        self.model, self.name = model, f"anthropic:{model}"
+        self.client = anthropic.Anthropic(api_key=_need_key("ANTHROPIC_API_KEY"))
+
+    def ask(self, image_png, prompt):
+        b64 = base64.b64encode(image_png).decode()
+        m = self.client.messages.create(
+            model=self.model, max_tokens=200, temperature=0,
+            messages=[{"role": "user", "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": b64}},
+                {"type": "text", "text": prompt}]}])
+        self._set_usage(m.usage.input_tokens, m.usage.output_tokens)
+        return "".join(b.text for b in m.content if getattr(b, "type", "") == "text")
+
+
+class OpenAIAdapter(ModelAdapter):
+    def __init__(self, model: str):
+        import openai  # lazy
+        self.model, self.name = model, f"openai:{model}"
+        self.client = openai.OpenAI(api_key=_need_key("OPENAI_API_KEY"))
+
+    def ask(self, image_png, prompt):
+        url = "data:image/png;base64," + base64.b64encode(image_png).decode()
+        r = self.client.chat.completions.create(
+            model=self.model, temperature=0, max_completion_tokens=200,
+            messages=[{"role": "user", "content": [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": url}}]}])
+        if r.usage:
+            self._set_usage(r.usage.prompt_tokens, r.usage.completion_tokens)
+        return r.choices[0].message.content or ""
+
+
+class GeminiAdapter(ModelAdapter):
+    def __init__(self, model: str):
+        from google import genai  # lazy
+        from google.genai import types
+        self.model, self.name, self._types = model, f"gemini:{model}", types
+        self.client = genai.Client(api_key=_need_key("GEMINI_API_KEY", "GOOGLE_API_KEY"))
+
+    def ask(self, image_png, prompt):
+        t = self._types
+        r = self.client.models.generate_content(
+            model=self.model,
+            contents=[t.Part.from_bytes(data=image_png, mime_type="image/png"), prompt],
+            config=t.GenerateContentConfig(temperature=0, max_output_tokens=200))
+        u = getattr(r, "usage_metadata", None)
+        if u:
+            self._set_usage(u.prompt_token_count, u.candidates_token_count)
+        return r.text or ""
+
+
+class MockAdapter(ModelAdapter):
+    """Offline stand-in: knows the truth (registered per image hash) and errs more as the
+    difficulty of the chart grows. ``sens`` maps factor -> error probability at the hardest level."""
+
+    PROFILES = {
+        "strong": (0.02, {"bar_gap": 0.10, "label_clutter": 0.25, "font_size": 0.35,
+                          "axis_truncation": 0.15, "gridlines": 0.20, "data_labels": 0.10}),
+        "mid": (0.04, {"bar_gap": 0.45, "label_clutter": 0.40, "font_size": 0.70,
+                       "axis_truncation": 0.45, "gridlines": 0.40, "data_labels": 0.35}),
+        "weak": (0.08, {"bar_gap": 0.35, "label_clutter": 0.60, "font_size": 0.85,
+                        "axis_truncation": 0.80, "gridlines": 0.55, "data_labels": 0.70}),
+    }
+
+    def __init__(self, profile: str = "strong"):
+        self.profile = profile
+        self.name = f"mock:{profile}"
+        self.base, self.sens = self.PROFILES[profile]
+        self.truth: dict[str, dict] = {}
+        self._calls: dict[str, int] = {}
+        self._lock = threading.Lock()
+
+    def register(self, image_sha: str, truth: dict) -> None:
+        self.truth[image_sha] = truth
+
+    def ask(self, image_png, prompt):
+        sha = hashlib.sha256(image_png).hexdigest()
+        t = self.truth[sha]
+        key = sha + prompt
+        with self._lock:
+            n = self._calls.get(key, 0)
+            self._calls[key] = n + 1
+        h = int(hashlib.sha256(f"{self.name}|{sha}|{n}".encode()).hexdigest()[:12], 16)
+        rng = np.random.Generator(np.random.PCG64(h))
+        if rng.random() < 0.01:
+            return "I would estimate it is roughly the middle value."          # parse error
+        p = self.base + self.sens.get(t["factor"], 0.0) * t["hardness"] ** 1.5
+        wrong = rng.random() < p
+        tol, exp = t["tolerance"], t["expected"]
+        if t["format"] == "number":
+            off = (1.5 + rng.random()) * tol * rng.choice([-1, 1]) if wrong else (rng.random() - .5) * tol
+            ans = round(exp + off, 1)
+        elif t["format"] == "label":
+            ans = [x for x in t["targets"] if x != exp][0] if wrong else exp
+        else:
+            ans = max(0, exp + int(rng.choice([-1, 1]))) if wrong else exp
+            if wrong and ans == exp:
+                ans = exp + 1
+        return json.dumps({"answer": ans})
+
+
+def make_adapter(spec: str) -> ModelAdapter:
+    prov, _, model = spec.partition(":")
+    if prov == "mock":
+        return MockAdapter(model or "strong")
+    if prov == "anthropic":
+        return AnthropicAdapter(model)
+    if prov == "openai":
+        return OpenAIAdapter(model)
+    if prov in ("gemini", "google"):
+        return GeminiAdapter(model)
+    raise ValueError(f"unknown model spec {spec!r}; use provider:model (anthropic|openai|gemini|mock)")
+
+
+# ----------------------------------------------------------------------------- scoring
+def parse_answer(text: str):
+    """-> (ok, answer, difference)"""
+    if not isinstance(text, str):
+        return False, None, None
+    m = re.search(r"\{.*\}", text.replace("```json", "").replace("```", ""), re.S)
+    if not m:
+        return False, None, None
+    try:
+        obj = json.loads(m.group(0))
+    except Exception:
+        return False, None, None
+    if not isinstance(obj, dict) or "answer" not in obj:
+        return False, None, None
+    return True, obj["answer"], obj.get("difference")
+
+
+def score(item: dict, parsed) -> bool:
+    q, exp, tol = item["question"], item["verifier"]["answer"], item["tolerance"]
+    fmt = q["answer_format"]
+    try:
+        if fmt == "number":
+            if isinstance(parsed, bool):
+                return False
+            return abs(float(parsed) - float(exp)) <= tol + 1e-9
+        if fmt == "label":
+            return str(parsed).strip().lower() == str(exp).strip().lower()
+        if isinstance(parsed, bool):
+            return False
+        v = float(parsed)
+        return v == int(v) and int(v) == int(exp)
+    except (TypeError, ValueError):
+        return False
+
+
+@retry(wait=wait_exponential(multiplier=1, min=1, max=30), stop=stop_after_attempt(5), reraise=True)
+def _call(adapter: ModelAdapter, png: bytes, prompt: str) -> str:
+    return adapter.ask(png, prompt)
+
+
+def _cache_path(root: Path, model: str, sha: str, prompt: str) -> Path:
+    k = hashlib.sha256(f"{model}\x00{sha}\x00{prompt}".encode()).hexdigest()
+    return root / re.sub(r"[^A-Za-z0-9_.-]", "_", model) / f"{k}.json"
+
+
+def evaluate(data_dir, adapters: list[ModelAdapter], concurrency: int = 8, log=print) -> list[dict]:
+    data = Path(data_dir)
+    items = read_jl(data / "items.jsonl")
+    pair_ids: dict[str, list[str]] = {}
+    for p in read_jl(data / "pairs.jsonl"):
+        for c in (p["chart_a_id"], p["chart_b_id"]):
+            pair_ids.setdefault(c, []).append(p["pair_id"])
+    png_dir, cache_root = data / "png", data / "cache"
+    shas: dict[str, str] = {}
+    pngs: dict[str, bytes] = {}
+    for it in items:
+        png = svg_to_png(data / it["svg"], png_dir / f"{it['chart_id']}.png")
+        pngs[it["chart_id"]] = png
+        shas[it["chart_id"]] = hashlib.sha256(png).hexdigest()
+        for a in adapters:
+            if isinstance(a, MockAdapter):
+                nl = FACTORS[it["factor"]].n_levels if it["factor"] in FACTORS else 1
+                a.register(shas[it["chart_id"]], {
+                    "factor": it["factor"], "hardness": (it["level"] / (nl - 1)) if nl > 1 else 0.0,
+                    "expected": it["verifier"]["answer"], "tolerance": it["tolerance"],
+                    "format": it["question"]["answer_format"], "targets": it["question"]["targets"]})
+
+    if len(set(shas.values())) != len(shas):
+        raise RuntimeError("two different charts rendered to identical PNGs; the cache and mock "
+                           "truth table are keyed by image hash, so this would corrupt results")
+
+    def one(a: ModelAdapter, it: dict) -> dict:
+        sha, prompt = shas[it["chart_id"]], it["question"]["prompt"]
+        cp = _cache_path(cache_root, a.name, sha, prompt)
+        if cp.exists():
+            c = json.loads(cp.read_text()); c["cached"] = True
+        else:
+            t0 = time.time()
+            text = _call(a, pngs[it["chart_id"]], prompt)
+            ok, ans, diff = parse_answer(text)
+            retried = False
+            if not ok:                       # one retry on malformed output
+                retried = True
+                text = _call(a, pngs[it["chart_id"]], prompt + RETRY_SUFFIX)
+            usage = a.pop_usage()
+            c = {"response": text, "latency": round(time.time() - t0, 3), "retried": retried,
+                 "tokens_in": usage[0] if usage else None, "tokens_out": usage[1] if usage else None,
+                 "cached": False}
+            cp.parent.mkdir(parents=True, exist_ok=True)
+            cp.write_text(json.dumps(c))
+        ok, ans, diff = parse_answer(c["response"])
+        correct = bool(ok and score(it, ans))
+        return {"model": a.name, "trial_id": it["trial"], "item_id": it["item_id"],
+                "chart_id": it["chart_id"], "pair_ids": pair_ids.get(it["chart_id"], []),
+                "factor": it["factor"], "level": it["level"], "factors": it["factors"],
+                "qtype": it["qtype"], "expected": it["verifier"]["answer"], "tolerance": it["tolerance"],
+                "response": c["response"], "parsed_answer": ans, "correct": correct,
+                "parse_error": not ok, "latency": c["latency"], "tokens_in": c["tokens_in"],
+                "tokens_out": c["tokens_out"], "cached": c["cached"], "retried": c["retried"]}
+
+    jobs = [(a, it) for a in adapters for it in items]
+    log(f"evaluating {len(jobs)} (model, chart) jobs with {concurrency} workers")
+    with ThreadPoolExecutor(max_workers=concurrency) as ex:
+        rows = list(ex.map(lambda j: one(*j), jobs))
+    (data / "results.jsonl").write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows))
+    return rows

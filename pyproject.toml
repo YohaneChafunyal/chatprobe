@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chartprobe"
+version = "0.1.0"
+description = "Visual task factory: find the difficulty level where vision-language models start misreading charts"
+requires-python = ">=3.11"
+dependencies = ["numpy", "cairosvg", "matplotlib", "pandas", "scipy", "lxml", "pydantic", "tenacity", "pytest"]
+
+[project.optional-dependencies]
+anthropic = ["anthropic"]
+openai = ["openai"]
+gemini = ["google-genai"]
+all = ["anthropic", "openai", "google-genai"]
+
+[project.scripts]
+chartprobe = "chartprobe.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["chartprobe*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

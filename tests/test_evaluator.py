@@ -1,0 +1,90 @@
+import json
+
+from chartprobe.evaluator import MockAdapter, evaluate, parse_answer, score
+from chartprobe.pairs import build_dataset, read_jl
+
+
+def test_parse_and_score():
+    assert parse_answer('```json\n{"answer": 5}\n```')[:2] == (True, 5)
+    assert parse_answer("no json")[0] is False
+    item = {"question": {"answer_format": "number"}, "verifier": {"answer": 50}, "tolerance": 5}
+    assert score(item, 54) and not score(item, 56) and score(item, "52.5") and not score(item, True)
+    item = {"question": {"answer_format": "label"}, "verifier": {"answer": "Lima"}, "tolerance": 5}
+    assert score(item, " lima ") and not score(item, "Oslo")
+    item = {"question": {"answer_format": "integer"}, "verifier": {"answer": 3}, "tolerance": 5}
+    assert score(item, 3) and score(item, 3.0) and not score(item, 3.5) and not score(item, 2)
+
+
+def test_mock_end_to_end_and_cache(tmp_path):
+    build_dataset(6, 3, tmp_path, log=lambda *_: None)
+    rows = evaluate(tmp_path, [MockAdapter("strong"), MockAdapter("weak")], log=lambda *_: None)
+    n_items = len(read_jl(tmp_path / "items.jsonl"))
+    assert len(rows) == 2 * n_items
+    assert {r["model"] for r in rows} == {"mock:strong", "mock:weak"}
+    assert all("expected" in r and "correct" in r for r in rows)
+    rows2 = evaluate(tmp_path, [MockAdapter("strong"), MockAdapter("weak")], log=lambda *_: None)
+    assert all(r["cached"] for r in rows2)
+    assert [r["correct"] for r in rows] == [r["correct"] for r in rows2]
+
+
+def test_no_identical_images_in_dataset(tmp_path):
+    import hashlib
+    from chartprobe.render import svg_to_png
+    build_dataset(4, 5, tmp_path, log=lambda *_: None)
+    shas = [hashlib.sha256(svg_to_png(tmp_path / i["svg"])).hexdigest() for i in read_jl(tmp_path / "items.jsonl")]
+    assert len(shas) == len(set(shas))
+
+
+def test_png_rendering_is_deterministic(tmp_path):
+    from chartprobe.render import svg_to_png
+    from chartprobe.generator import generate
+    svg, _ = generate(2, "line", {"font_size": 4}, None, tmp_path)
+    assert svg_to_png(svg) == svg_to_png(svg)
+
+
+def test_demo_cli_end_to_end_report(tmp_path):
+    from chartprobe.cli import main
+    main(["demo", "--out", str(tmp_path / "d"), "--n-trials", "6"])
+    html = (tmp_path / "d" / "report" / "index.html").read_text()
+    for section in ("Accuracy vs difficulty", "Breaking points", "Paired tests", "question type",
+                    "Failure gallery", "Dataset health", "McNemar"):
+        assert section in html
+    assert (tmp_path / "d" / "report" / "fig_curves.png").exists()
+    assert (tmp_path / "d" / "rejected.jsonl").exists()
+    assert json.loads((tmp_path / "d" / "health.json").read_text())["cross_check_mismatches"] == 0
+
+
+def test_wilson_contains_estimate():
+    from chartprobe.analysis import wilson
+    for n in (1, 5, 24, 60):
+        for k in range(n + 1):
+            lo, hi = wilson(k, n)
+            assert 0 <= lo <= k / n <= hi <= 1
+
+
+def test_rebuild_check_identical():
+    from chartprobe.audit import rebuild_check
+    r = rebuild_check(4, 77, log=lambda *_: None)
+    assert r["identical"] and r["files"] > 10
+
+
+def test_audit_roundtrip(tmp_path):
+    import csv
+    from chartprobe.audit import make_audit, score_audit
+    build_dataset(6, 9, tmp_path, log=lambda *_: None)
+    out = make_audit(tmp_path, n=12, seed=1, log=lambda *_: None)
+    assert (out / "audit.html").exists()
+    html = (out / "audit.html").read_text()
+    items = {i["chart_id"]: i for i in read_jl(tmp_path / "items.jsonl")}
+    rows = list(csv.DictReader(open(out / "answers.csv")))
+    assert len(rows) == 12
+    assert "verifier" not in html.lower() and "expected" not in html.lower()      # sheet is blind
+    for i, r in enumerate(rows):                       # simulate an honest human: right answer, one wrong, one ambiguous
+        a = items[r["item_id"]]["verifier"]["answer"]
+        r["my_answer"] = "999" if i == 0 and isinstance(a, (int, float)) else str(a)
+        r["ambiguous"] = "y" if i == 1 else ""
+    with open(out / "answers.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=["item_id", "my_answer", "ambiguous", "notes"], extrasaction="ignore")
+        w.writeheader(); w.writerows(rows)
+    res = score_audit(tmp_path)
+    assert res["flagged_ambiguous"] == 1 and res["answered"] == 11 and res["agree"] >= 9
