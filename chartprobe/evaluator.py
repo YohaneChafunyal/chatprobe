@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
-from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
+from tenacity import retry, retry_if_exception, stop_after_attempt
 
 from .factors import FACTORS
 from .pairs import read_jl
@@ -196,15 +196,44 @@ def score(item: dict, parsed) -> bool:
         return False
 
 
+class RateLimiter:
+    """Thread-safe pacing: at most ``rpm`` requests per minute across all worker threads."""
+
+    def __init__(self, rpm: float):
+        self.interval = 60.0 / rpm
+        self._next = 0.0
+        self._lock = threading.Lock()
+
+    def wait(self) -> None:
+        with self._lock:
+            now = time.monotonic()
+            start = max(now, self._next)
+            self._next = start + self.interval
+        if start > now:
+            time.sleep(start - now)
+
+
+def _wait_strategy(retry_state) -> float:
+    """Honour the server's 'retry in 18.3s' hint (429s); otherwise exponential backoff."""
+    exc = retry_state.outcome.exception()
+    m = re.search(r"retry in ([\d.]+)\s*s", str(exc), re.I)
+    if m:
+        return min(float(m.group(1)) + 2.0, 120.0)
+    return min(2.0 ** retry_state.attempt_number, 60.0)
+
+
 def _transient(exc: BaseException) -> bool:
     """Retry rate limits, timeouts and server errors; fail fast on wrong model / bad key / bad request."""
     code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
     return not (isinstance(code, int) and code in (400, 401, 403, 404))
 
 
-@retry(retry=retry_if_exception(_transient), wait=wait_exponential(multiplier=1, min=1, max=30),
-       stop=stop_after_attempt(5), reraise=True)
+@retry(retry=retry_if_exception(_transient), wait=_wait_strategy,
+       stop=stop_after_attempt(8), reraise=True)
 def _call(adapter: ModelAdapter, png: bytes, prompt: str) -> str:
+    lim = getattr(adapter, "_limiter", None)
+    if lim is not None:
+        lim.wait()                      # every attempt, including retries, is paced
     return adapter.ask(png, prompt)
 
 
@@ -213,8 +242,13 @@ def _cache_path(root: Path, model: str, sha: str, prompt: str) -> Path:
     return root / re.sub(r"[^A-Za-z0-9_.-]", "_", model) / f"{k}.json"
 
 
-def evaluate(data_dir, adapters: list[ModelAdapter], concurrency: int = 8, log=print) -> list[dict]:
+def evaluate(data_dir, adapters: list[ModelAdapter], concurrency: int = 8, log=print,
+             rpm: float | None = None) -> list[dict]:
     data = Path(data_dir)
+    if rpm:
+        for a in adapters:
+            if not isinstance(a, MockAdapter):
+                a._limiter = RateLimiter(rpm)
     items = read_jl(data / "items.jsonl")
     pair_ids: dict[str, list[str]] = {}
     for p in read_jl(data / "pairs.jsonl"):

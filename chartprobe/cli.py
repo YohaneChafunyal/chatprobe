@@ -45,7 +45,7 @@ def cmd_verify(a):
 
 def cmd_evaluate(a):
     from .evaluator import evaluate, make_adapter
-    evaluate(a.data, [make_adapter(m) for m in a.models], concurrency=a.concurrency)
+    evaluate(a.data, [make_adapter(m) for m in a.models], concurrency=a.concurrency, rpm=a.rpm)
 
 
 def cmd_report(a):
@@ -109,7 +109,10 @@ def main(argv=None):
     v = sp.add_parser("verify"); v.add_argument("--data", default="data/"); v.set_defaults(fn=cmd_verify)
     e = sp.add_parser("evaluate"); e.add_argument("--data", default="data/")
     e.add_argument("--models", nargs="+", required=True, help="provider:model, e.g. anthropic:claude-sonnet-4-5")
-    e.add_argument("--concurrency", type=int, default=8); e.set_defaults(fn=cmd_evaluate)
+    e.add_argument("--concurrency", type=int, default=8)
+    e.add_argument("--rpm", type=float, default=None,
+                   help="max requests per minute per model (free tiers are often ~5-15)")
+    e.set_defaults(fn=cmd_evaluate)
     r = sp.add_parser("report"); r.add_argument("--data", default="data/"); r.add_argument("--out", default="report/")
     r.set_defaults(fn=cmd_report)
     s = sp.add_parser("selfcheck", help="verifier-vs-generator agreement on N random charts")

@@ -117,3 +117,24 @@ def test_permanent_api_errors_are_not_retried():
     with pytest.raises(E):
         _call(a, b"", "q")
     assert a.n == 1                      # wrong model name: fail immediately
+
+
+def test_rate_limiter_spaces_requests():
+    import time
+    from chartprobe.evaluator import RateLimiter
+    lim = RateLimiter(600)                      # one request per 0.1 s
+    t0 = time.monotonic()
+    for _ in range(5):
+        lim.wait()
+    assert time.monotonic() - t0 >= 0.38
+
+
+def test_429_waits_for_server_hint_and_is_retried():
+    from types import SimpleNamespace
+    from chartprobe.evaluator import _transient, _wait_strategy
+    class E(Exception):
+        code = 429
+    e = E("429 RESOURCE_EXHAUSTED ... Please retry in 18.33s.")
+    assert _transient(e)                        # rate limits ARE retried
+    st = SimpleNamespace(outcome=SimpleNamespace(exception=lambda: e), attempt_number=1)
+    assert 19 <= _wait_strategy(st) <= 22

@@ -1,0 +1,53 @@
+name: evaluate
+on:
+  workflow_dispatch:
+    inputs:
+      n_trials:
+        description: "Trials (about 19 charts each). Free tiers: start with 5"
+        default: "5"
+      models:
+        description: "Space-separated provider:model list"
+        default: "gemini:gemini-3.8-flash"
+      rpm:
+        description: "Max requests/minute per model (stay under the free-tier limit)"
+        default: "4"
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y libcairo2 fonts-dejavu-core
+      - run: python -m pip install -e ".[all]"
+      - env:
+          NT: ${{ inputs.n_trials }}
+        run: chartprobe generate --n-trials "$NT" --seed 123 --out data/
+      - run: chartprobe verify --data data/
+      # Restore answers already paid for in earlier runs (the cache is keyed by image hash,
+      # so a re-run or a larger n_trials only asks for what is missing).
+      - uses: actions/cache/restore@v4
+        with:
+          path: data/cache
+          key: eval-cache-${{ github.run_id }}
+          restore-keys: eval-cache-
+      - env:
+          MODELS: ${{ inputs.models }}
+          RPM: ${{ inputs.rpm }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: chartprobe evaluate --data data/ --models $MODELS --rpm "$RPM" --concurrency 2
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: data/cache
+          key: eval-cache-${{ github.run_id }}
+      - run: chartprobe report --data data/ --out report/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: real-run
+          path: |
+            data/
+            report/
