@@ -88,3 +88,11 @@ def test_audit_roundtrip(tmp_path):
         w.writeheader(); w.writerows(rows)
     res = score_audit(tmp_path)
     assert res["flagged_ambiguous"] == 1 and res["answered"] == 11 and res["agree"] >= 9
+
+
+def test_report_labels_mock_and_unambiguous_no_break(tmp_path):
+    from chartprobe.cli import main
+    main(["demo", "--out", str(tmp_path / "d"), "--n-trials", "4"])
+    html = (tmp_path / "d" / "report" / "index.html").read_text()
+    assert "DEMO REPORT" in html
+    assert "<td>none</td><td></td>" not in html      # a 'none' break label must not stand for 'no break'

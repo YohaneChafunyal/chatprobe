@@ -65,7 +65,7 @@ def breaking_points(acc: pd.DataFrame) -> pd.DataFrame:
                 break
         rows.append({"model": model, "factor": fname, "baseline_acc": base.acc,
                      "break_level": None if hit is None else int(hit.level),
-                     "break_label": "none" if hit is None else hit.label,
+                     "break_label": "no break" if hit is None else hit.label,
                      "acc": None if hit is None else hit.acc,
                      "lo": None if hit is None else hit.lo, "hi": None if hit is None else hit.hi})
     return pd.DataFrame(rows)

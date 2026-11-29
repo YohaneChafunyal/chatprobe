@@ -94,6 +94,11 @@ def build_report(data_dir, out_dir, log=print) -> Path:
          ".gal{display:flex;gap:12px}.gal img{width:49%;border:1px solid #ccc}.card{border:1px solid #ddd;padding:10px;margin:14px 0;border-radius:6px}"
          ".ok{color:#1a7f37}.bad{color:#c62828}code{background:#f4f4f4;padding:1px 4px}</style></head><body>"]
     n_models = res.model.nunique()
+    if all(m.startswith("mock:") for m in res.model.unique()):
+        s.append("<div style='background:#fff3cd;border:1px solid #e0c36a;padding:10px;margin:1em 0'>"
+                 "<b>DEMO REPORT.</b> Every model here is a simulated <code>mock:</code> model with "
+                 "hand-set error rates. These results show the pipeline working; they say nothing about "
+                 "real models.</div>")
     s.append(f"<h1>ChartProbe report</h1><p>{len(D['items'])} charts, {len(D['pairs'])} pairs, "
              f"{n_models} model(s), {len(res)} graded answers. Ground truth for scoring is the "
              f"<b>SVG verifier's</b> recovered answer, not the generator's.</p>")
