@@ -96,3 +96,24 @@ def test_report_labels_mock_and_unambiguous_no_break(tmp_path):
     html = (tmp_path / "d" / "report" / "index.html").read_text()
     assert "DEMO REPORT" in html
     assert "<td>none</td><td></td>" not in html      # a 'none' break label must not stand for 'no break'
+
+
+def test_permanent_api_errors_are_not_retried():
+    import pytest
+    from chartprobe.evaluator import ModelAdapter, _call
+
+    class E(Exception):
+        def __init__(self, code):
+            self.code = code
+
+    class Bad(ModelAdapter):
+        name = "bad"
+        def __init__(self, code): self.n, self.code = 0, code
+        def ask(self, png, prompt):
+            self.n += 1
+            raise E(self.code)
+
+    a = Bad(404)
+    with pytest.raises(E):
+        _call(a, b"", "q")
+    assert a.n == 1                      # wrong model name: fail immediately
