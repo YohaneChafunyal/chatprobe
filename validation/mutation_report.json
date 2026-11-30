@@ -1,0 +1,147 @@
+{
+ "charts_requested": 60,
+ "valid_charts_mutated": 59,
+ "control_failures": 0,
+ "mutants_applied": 511,
+ "mutants_killed": 511,
+ "mutation_score": 1.0,
+ "per_mutant": {
+  "value_error": {
+   "applied": 59,
+   "killed_by_rejection": 0,
+   "killed_by_cross_check": 59,
+   "survived": 0,
+   "killed": 59,
+   "score": 1.0,
+   "description": "bar/point drawn at a wrong height (or compared pair swapped)",
+   "applies_to": [
+    "read_value",
+    "compare",
+    "count_above"
+   ]
+  },
+  "label_renamed": {
+   "applied": 59,
+   "killed_by_rejection": 59,
+   "killed_by_cross_check": 0,
+   "survived": 0,
+   "killed": 59,
+   "score": 1.0,
+   "description": "target category label text corrupted",
+   "applies_to": [
+    "read_value",
+    "compare",
+    "count_above"
+   ]
+  },
+  "label_swap": {
+   "applied": 38,
+   "killed_by_rejection": 1,
+   "killed_by_cross_check": 37,
+   "survived": 0,
+   "killed": 38,
+   "score": 1.0,
+   "description": "two category labels swapped",
+   "applies_to": [
+    "read_value",
+    "compare"
+   ]
+  },
+  "tick_label_corrupt": {
+   "applied": 59,
+   "killed_by_rejection": 59,
+   "killed_by_cross_check": 0,
+   "survived": 0,
+   "killed": 59,
+   "score": 1.0,
+   "description": "one y-axis tick label mis-printed",
+   "applies_to": [
+    "read_value",
+    "compare",
+    "count_above"
+   ]
+  },
+  "axis_rescale_x2": {
+   "applied": 40,
+   "killed_by_rejection": 20,
+   "killed_by_cross_check": 20,
+   "survived": 0,
+   "killed": 40,
+   "score": 1.0,
+   "description": "all y-axis labels doubled",
+   "applies_to": [
+    "read_value",
+    "count_above"
+   ]
+  },
+  "ticks_removed": {
+   "applied": 59,
+   "killed_by_rejection": 59,
+   "killed_by_cross_check": 0,
+   "survived": 0,
+   "killed": 59,
+   "score": 1.0,
+   "description": "y-axis ticks missing",
+   "applies_to": [
+    "read_value",
+    "compare",
+    "count_above"
+   ]
+  },
+  "threshold_moved": {
+   "applied": 20,
+   "killed_by_rejection": 20,
+   "killed_by_cross_check": 0,
+   "survived": 0,
+   "killed": 20,
+   "score": 1.0,
+   "description": "dashed line drawn at the wrong height",
+   "applies_to": [
+    "count_above"
+   ]
+  },
+  "duplicate_label": {
+   "applied": 59,
+   "killed_by_rejection": 59,
+   "killed_by_cross_check": 0,
+   "survived": 0,
+   "killed": 59,
+   "score": 1.0,
+   "description": "two categories share the same label",
+   "applies_to": [
+    "read_value",
+    "compare",
+    "count_above"
+   ]
+  },
+  "bar_removed": {
+   "applied": 59,
+   "killed_by_rejection": 59,
+   "killed_by_cross_check": 0,
+   "survived": 0,
+   "killed": 59,
+   "score": 1.0,
+   "description": "a data mark missing",
+   "applies_to": [
+    "read_value",
+    "compare",
+    "count_above"
+   ]
+  },
+  "labels_misaligned": {
+   "applied": 59,
+   "killed_by_rejection": 59,
+   "killed_by_cross_check": 0,
+   "survived": 0,
+   "killed": 59,
+   "score": 1.0,
+   "description": "all category labels shifted by one slot",
+   "applies_to": [
+    "read_value",
+    "compare",
+    "count_above"
+   ]
+  }
+ },
+ "survivors": []
+}

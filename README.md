@@ -18,6 +18,16 @@ chartprobe report   --data data/ --out report/        # -> report/index.html
 API keys come from `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` (or `GOOGLE_API_KEY`).
 `--models mock:strong mock:mid mock:weak` uses the offline MockAdapter.
 
+## Run it in Docker (standardized environment)
+```
+docker build -t chartprobe .
+docker run --rm -v "$PWD/out:/out" chartprobe        # offline demo, no API keys -> out/demo_run/report/index.html
+docker run --rm chartprobe chartprobe rebuild-check
+bash scripts/validate.sh                              # regenerates all validation evidence into validation/
+```
+See `docs/TECHNICAL.md` (design, declarations, evidence), `docs/BUG_LOG.md`, `docs/DEMO_SCRIPT.md`, and `validation/`.
+`chartprobe mutation` deliberately breaks valid charts and checks the verifier catches each one.
+
 ## Evidence map (how this project is meant to be judged)
 
 | Criterion | Where to look |

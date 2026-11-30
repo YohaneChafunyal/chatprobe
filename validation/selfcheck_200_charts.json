@@ -1,0 +1,14 @@
+{
+ "n": 200,
+ "accepted": 195,
+ "rejected": 5,
+ "truncated_axis_charts": 102,
+ "mismatches": 0,
+ "agreement": 1.0,
+ "max_abs_read_error": 0.0016999999999995907,
+ "reject_reasons": {
+  "value sits midway between two gridlines ": 4,
+  "near-tie": 1
+ },
+ "mismatch_detail": []
+}

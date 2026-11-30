@@ -1,0 +1,19 @@
+name: docker
+on: [push, workflow_dispatch]
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t chartprobe .
+      - name: Offline demo inside the container (no API keys)
+        run: docker run --rm -v "$PWD/out:/out" chartprobe
+      - name: Repeatability + verifier checks inside the container
+        run: |
+          docker run --rm chartprobe chartprobe rebuild-check
+          docker run --rm chartprobe chartprobe selfcheck --n 200
+          docker run --rm chartprobe chartprobe mutation --n 60 --out /tmp/mut
+      - name: Test suite inside the container
+        run: docker run --rm chartprobe python -m pytest -q
+      - uses: actions/upload-artifact@v4
+        with: { name: docker-demo, path: out/ }

@@ -190,3 +190,19 @@ def test_quota_stop_saves_progress(tmp_path):
     assert len(rows) == 7                       # clean stop, no crash, progress kept
     again = evaluate(tmp_path, [MockAdapter("strong")], log=lambda *_: None, max_calls=5)
     assert sum(r["cached"] for r in again) == 7
+
+
+def test_mutation_harness_kills_everything(tmp_path):
+    from chartprobe.mutation import MUTANTS, run_mutation
+    r = run_mutation(30, tmp_path)
+    assert r["control_failures"] == 0
+    assert r["mutation_score"] == 1.0, r["survivors"]
+    assert all(s["applied"] >= 3 for s in r["per_mutant"].values())        # every mutant really ran
+
+
+def test_mutation_harness_can_fail(tmp_path, monkeypatch):
+    """Sanity: against a weakened checker (cross-check disabled) mutants must SURVIVE."""
+    import chartprobe.mutation as mu
+    monkeypatch.setattr(mu, "cross_check", lambda *a, **k: True)
+    r = mu.run_mutation(20, tmp_path)
+    assert r["mutation_score"] < 1.0 and r["survivors"]

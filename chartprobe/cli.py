@@ -11,6 +11,25 @@ from pathlib import Path
 def cmd_generate(a):
     from .pairs import build_dataset
     build_dataset(a.n_trials, a.seed, a.out, interaction=a.interaction, with_diff=a.with_diff)
+    _write_environment(Path(a.out))
+
+
+def _write_environment(out: Path) -> None:
+    """Record the software versions a dataset was built with (PNG rendering depends on cairo)."""
+    import platform
+    env = {"python": platform.python_version(), "platform": platform.platform()}
+    from importlib import metadata
+    for mod in ("numpy", "pandas", "scipy", "pydantic", "cairosvg", "cairocffi", "matplotlib", "tenacity"):
+        try:
+            env[mod] = metadata.version(mod)
+        except Exception:
+            env[mod] = "unknown"
+    try:
+        import cairocffi
+        env["cairo_library"] = cairocffi.cairo_version_string()
+    except Exception:
+        env["cairo_library"] = "unknown"
+    (out / "environment.json").write_text(json.dumps(env, indent=1))
 
 
 def cmd_verify(a):
@@ -85,6 +104,18 @@ def cmd_audit_score(a):
         print("  disagreement:", dsg)
 
 
+def cmd_mutation(a):
+    from .mutation import run_mutation, to_markdown
+    r = run_mutation(a.n)
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "mutation_report.json").write_text(json.dumps(r, indent=1))
+    (out / "mutation_report.md").write_text(to_markdown(r))
+    print(to_markdown(r))
+    if r["survivors"]:
+        sys.exit(1)
+
+
 def cmd_demo(a):
     import time
     from .evaluator import MockAdapter, evaluate
@@ -129,6 +160,9 @@ def main(argv=None):
     asc = sp.add_parser("audit-score", help="score your answers.csv against the verifier")
     asc.add_argument("--data", default="data/"); asc.add_argument("--csv", default=None)
     asc.set_defaults(fn=cmd_audit_score)
+    mu = sp.add_parser("mutation", help="mutation-test the verifier (deliberately broken charts must be caught)")
+    mu.add_argument("--n", type=int, default=60); mu.add_argument("--out", default="validation/")
+    mu.set_defaults(fn=cmd_mutation)
     d = sp.add_parser("demo", help="offline end-to-end run with mock models")
     d.add_argument("--out", default="demo_run"); d.add_argument("--n-trials", type=int, default=24)
     d.set_defaults(fn=cmd_demo)
