@@ -45,7 +45,8 @@ def cmd_verify(a):
 
 def cmd_evaluate(a):
     from .evaluator import evaluate, make_adapter
-    evaluate(a.data, [make_adapter(m) for m in a.models], concurrency=a.concurrency, rpm=a.rpm)
+    evaluate(a.data, [make_adapter(m) for m in a.models], concurrency=a.concurrency, rpm=a.rpm,
+             max_calls=a.max_calls)
 
 
 def cmd_report(a):
@@ -112,6 +113,8 @@ def main(argv=None):
     e.add_argument("--concurrency", type=int, default=8)
     e.add_argument("--rpm", type=float, default=None,
                    help="max requests per minute per model (free tiers are often ~5-15)")
+    e.add_argument("--max-calls", type=int, default=None,
+                   help="stop after this many NEW API calls (daily budget); progress is cached, re-run to continue")
     e.set_defaults(fn=cmd_evaluate)
     r = sp.add_parser("report"); r.add_argument("--data", default="data/"); r.add_argument("--out", default="report/")
     r.set_defaults(fn=cmd_report)

@@ -138,3 +138,55 @@ def test_429_waits_for_server_hint_and_is_retried():
     assert _transient(e)                        # rate limits ARE retried
     st = SimpleNamespace(outcome=SimpleNamespace(exception=lambda: e), attempt_number=1)
     assert 19 <= _wait_strategy(st) <= 22
+
+
+def test_daily_quota_detection_and_no_retry():
+    import pytest
+    from chartprobe.evaluator import _call, _is_daily_quota, _transient, ModelAdapter
+
+    class E(Exception):
+        code = 429
+    daily = E("429 ... Generate content requests per day limit exceeded ... Please retry in 21h48.5s.")
+    minute = E("429 ... requests per minute limit exceeded ... Please retry in 18.3s.")
+    assert _is_daily_quota(daily) and not _is_daily_quota(minute)
+    assert not _transient(daily) and _transient(minute)
+
+    class Quota(ModelAdapter):
+        name = "q"; n = 0
+        def ask(self, png, prompt):
+            Quota.n += 1
+            raise daily
+    with pytest.raises(E):
+        _call(Quota(), b"", "x")
+    assert Quota.n == 1                          # not retried
+
+
+def test_max_calls_budget_and_resume(tmp_path):
+    build_dataset(3, 5, tmp_path, log=lambda *_: None)
+    n = len(read_jl(tmp_path / "items.jsonl"))
+    r1 = evaluate(tmp_path, [MockAdapter("strong")], log=lambda *_: None, max_calls=10)
+    assert len(r1) == 10
+    r2 = evaluate(tmp_path, [MockAdapter("strong")], log=lambda *_: None, max_calls=10)
+    assert len(r2) == 20 and sum(not r["cached"] for r in r2) == 10      # 10 resumed from cache + 10 new
+    r3 = evaluate(tmp_path, [MockAdapter("strong")], log=lambda *_: None)
+    assert len(r3) == n
+
+
+def test_quota_stop_saves_progress(tmp_path):
+    from chartprobe.evaluator import ModelAdapter
+
+    class E(Exception):
+        code = 429
+    class Quota20(MockAdapter):
+        """Answers 7 calls, then hits a per-day quota."""
+        calls = 0
+        def ask(self, png, prompt):
+            Quota20.calls += 1
+            if Quota20.calls > 7:
+                raise E("429 requests per day limit exceeded. Please retry in 21h48m")
+            return super().ask(png, prompt)
+    build_dataset(3, 6, tmp_path, log=lambda *_: None)
+    rows = evaluate(tmp_path, [Quota20("strong")], concurrency=1, log=lambda *_: None)
+    assert len(rows) == 7                       # clean stop, no crash, progress kept
+    again = evaluate(tmp_path, [MockAdapter("strong")], log=lambda *_: None, max_calls=5)
+    assert sum(r["cached"] for r in again) == 7

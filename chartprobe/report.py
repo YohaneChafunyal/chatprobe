@@ -78,6 +78,8 @@ def build_report(data_dir, out_dir, log=print) -> Path:
     out.mkdir(parents=True, exist_ok=True)
     D = A.load(d)
     res = D["results"]
+    if res.empty:
+        raise SystemExit("no results yet: run `chartprobe evaluate` first (a quota-limited run may have produced none)")
     acc = A.accuracy_table(res)
     bp = A.breaking_points(acc)
     pt = A.paired_table(res, D["pairs"])

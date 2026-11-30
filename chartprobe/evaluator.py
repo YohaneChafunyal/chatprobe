@@ -222,8 +222,20 @@ def _wait_strategy(retry_state) -> float:
     return min(2.0 ** retry_state.attempt_number, 60.0)
 
 
+def _is_daily_quota(exc: BaseException) -> bool:
+    """A quota that will not reset within minutes (per-day cap, or a 'retry in 21h48m' hint)."""
+    msg = str(exc).lower()
+    if "per day" in msg or "perday" in msg or re.search(r"retry in \d+h", msg):
+        return True
+    m = re.search(r"retry in ([\d.]+)\s*s", msg)
+    return bool(m and float(m.group(1)) > 300)
+
+
 def _transient(exc: BaseException) -> bool:
-    """Retry rate limits, timeouts and server errors; fail fast on wrong model / bad key / bad request."""
+    """Retry short rate limits, timeouts and server errors. Fail fast on wrong model / bad key /
+    bad request, and on daily quotas (waiting inside one run cannot help)."""
+    if _is_daily_quota(exc):
+        return False
     code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
     return not (isinstance(code, int) and code in (400, 401, 403, 404))
 
@@ -243,7 +255,7 @@ def _cache_path(root: Path, model: str, sha: str, prompt: str) -> Path:
 
 
 def evaluate(data_dir, adapters: list[ModelAdapter], concurrency: int = 8, log=print,
-             rpm: float | None = None) -> list[dict]:
+             rpm: float | None = None, max_calls: int | None = None) -> list[dict]:
     data = Path(data_dir)
     if rpm:
         for a in adapters:
@@ -273,19 +285,35 @@ def evaluate(data_dir, adapters: list[ModelAdapter], concurrency: int = 8, log=p
         raise RuntimeError("two different charts rendered to identical PNGs; the cache and mock "
                            "truth table are keyed by image hash, so this would corrupt results")
 
-    def one(a: ModelAdapter, it: dict) -> dict:
+    stop = threading.Event()                 # set when a daily quota is hit
+    budget = {"used": 0}
+    budget_lock = threading.Lock()
+
+    def one(a: ModelAdapter, it: dict):
         sha, prompt = shas[it["chart_id"]], it["question"]["prompt"]
         cp = _cache_path(cache_root, a.name, sha, prompt)
         if cp.exists():
             c = json.loads(cp.read_text()); c["cached"] = True
         else:
+            if stop.is_set():
+                return None
+            with budget_lock:                # --max-calls: stay inside a daily API budget
+                if max_calls is not None and budget["used"] >= max_calls:
+                    return None
+                budget["used"] += 1
             t0 = time.time()
-            text = _call(a, pngs[it["chart_id"]], prompt)
-            ok, ans, diff = parse_answer(text)
-            retried = False
-            if not ok:                       # one retry on malformed output
-                retried = True
-                text = _call(a, pngs[it["chart_id"]], prompt + RETRY_SUFFIX)
+            try:
+                text = _call(a, pngs[it["chart_id"]], prompt)
+                ok, ans, diff = parse_answer(text)
+                retried = False
+                if not ok:                   # one retry on malformed output
+                    retried = True
+                    text = _call(a, pngs[it["chart_id"]], prompt + RETRY_SUFFIX)
+            except Exception as e:
+                if _is_daily_quota(e):
+                    stop.set()
+                    return None
+                raise
             usage = a.pop_usage()
             c = {"response": text, "latency": round(time.time() - t0, 3), "retried": retried,
                  "tokens_in": usage[0] if usage else None, "tokens_out": usage[1] if usage else None,
@@ -306,5 +334,14 @@ def evaluate(data_dir, adapters: list[ModelAdapter], concurrency: int = 8, log=p
     log(f"evaluating {len(jobs)} (model, chart) jobs with {concurrency} workers")
     with ThreadPoolExecutor(max_workers=concurrency) as ex:
         rows = list(ex.map(lambda j: one(*j), jobs))
+    skipped = sum(r is None for r in rows)
+    rows = [r for r in rows if r is not None]
+    log(f"{len(rows)} answers available ({budget['used']} new API calls this run); "
+        f"{skipped} not attempted yet")
+    if stop.is_set():
+        log("DAILY QUOTA REACHED: progress is saved in the cache. Run the same command again after "
+            "the quota resets and it will continue where it stopped.")
+    elif skipped:
+        log("Stopped at --max-calls. Run the same command again to continue.")
     (data / "results.jsonl").write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows))
     return rows

@@ -3,17 +3,20 @@ on:
   workflow_dispatch:
     inputs:
       n_trials:
-        description: "Trials (about 19 charts each). Free tiers: start with 5"
+        description: "Trials (about 19 charts each). Keep the SAME value across days"
         default: "5"
-
       models:
         description: "Space-separated provider:model list"
         default: "gemini:gemini-3.8-flash"
-
       rpm:
-        description: "Max requests/minute per model (stay under the free-tier limit)"
+        description: "Max requests/minute per model"
         default: "4"
-
+      max_calls:
+        description: "Max NEW API calls this run (stay under the daily free-tier cap)"
+        default: "16"
+  # Optional: uncomment to continue automatically once a day until all answers are cached.
+  # schedule:
+  #   - cron: "30 6 * * *"
 jobs:
   evaluate:
     runs-on: ubuntu-latest
@@ -25,30 +28,32 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libcairo2 fonts-dejavu-core
       - run: python -m pip install -e ".[all]"
       - env:
-          NT: ${{ inputs.n_trials }}
+          NT: ${{ inputs.n_trials || '5' }}
         run: chartprobe generate --n-trials "$NT" --seed 123 --out data/
       - run: chartprobe verify --data data/
-      # Restore answers already paid for in earlier runs (the cache is keyed by image hash,
-      # so a re-run or a larger n_trials only asks for what is missing).
+      # Answers already paid for in earlier runs are restored; only missing ones are requested.
       - uses: actions/cache/restore@v4
         with:
           path: data/cache
           key: eval-cache-${{ github.run_id }}
           restore-keys: eval-cache-
       - env:
-          MODELS: ${{ inputs.models }}
-          RPM: ${{ inputs.rpm }}
+          MODELS: ${{ inputs.models || 'gemini:gemini-3.8-flash' }}
+          RPM: ${{ inputs.rpm || '4' }}
+          MAXC: ${{ inputs.max_calls || '16' }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: chartprobe evaluate --data data/ --models $MODELS --rpm "$RPM" --concurrency 2
+        run: chartprobe evaluate --data data/ --models $MODELS --rpm "$RPM" --concurrency 2 --max-calls "$MAXC"
       - uses: actions/cache/save@v4
         if: always()
         with:
           path: data/cache
           key: eval-cache-${{ github.run_id }}
       - run: chartprobe report --data data/ --out report/
+        continue-on-error: true
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: real-run
           path: |
