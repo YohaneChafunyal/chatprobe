@@ -12,9 +12,21 @@ jobs:
       - run: python -m pytest -q
       - run: chartprobe rebuild-check
       - run: chartprobe selfcheck --n 200
+      - run: chartprobe mutation --n 60 --out validation_ci
       - run: chartprobe demo --out demo_run
+      - name: Assemble site
+        run: |
+          mkdir -p site/demo
+          cp -r demo_run/report/. site/demo/
+          LINKS='<li><a href="demo/">Demo report (simulated mock models, shows the pipeline)</a></li>'
+          if [ -f results/real/report/index.html ]; then
+            mkdir -p site/real
+            cp -r results/real/report/. site/real/
+            LINKS='<li><a href="real/">Real-model report</a></li>'"$LINKS"
+          fi
+          echo "<!doctype html><meta charset=utf-8><title>ChartProbe</title><h1>ChartProbe</h1><ul>$LINKS</ul>" > site/index.html
       - uses: actions/upload-pages-artifact@v3
-        with: { path: demo_run/report }
+        with: { path: site }
   deploy:
     needs: test
     if: github.ref == 'refs/heads/main'

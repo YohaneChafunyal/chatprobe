@@ -25,10 +25,10 @@ docker run --rm -v "$PWD/out:/out" chartprobe        # offline demo, no API keys
 docker run --rm chartprobe chartprobe rebuild-check
 bash scripts/validate.sh                              # regenerates all validation evidence into validation/
 ```
-See `docs/TECHNICAL.md` (design, declarations, evidence), `docs/BUG_LOG.md`, `docs/DEMO_SCRIPT.md`, and `validation/`.
+See `docs/TECHNICAL.md` (design, declarations, evidence), `docs/BUG_LOG.md` and `validation/`.
 `chartprobe mutation` deliberately breaks valid charts and checks the verifier catches each one.
 
-## Evidence map (how this project is meant to be judged)
+## Evidence map
 
 | Criterion | Where to look |
 |---|---|
