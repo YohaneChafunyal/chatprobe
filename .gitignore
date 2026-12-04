@@ -4,3 +4,5 @@ demo_run/
 __pycache__/
 *.egg-info/
 .pytest_cache/
+# keep the committed real-model report (the bare 'report/' rule above would hide it)
+!results/real/report/

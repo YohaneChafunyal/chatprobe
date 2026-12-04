@@ -147,8 +147,14 @@ def build_report(data_dir, out_dir, log=print) -> Path:
     img.mkdir(exist_ok=True)
     flips = A.top_flips(res, D["pairs"])
     for p in flips:
+        ext = {}
         for cid in (p["chart_a_id"], p["chart_b_id"]):
-            svg_to_png(d / items[cid]["svg"], img / f"{cid}.png")
+            try:
+                svg_to_png(d / items[cid]["svg"], img / f"{cid}.png")
+                ext[cid] = "png"
+            except Exception:                     # no Cairo library (common on Windows): show the SVG itself
+                shutil.copy(d / items[cid]["svg"], img / f"{cid}.svg")
+                ext[cid] = "svg"
         ia, ib = items[p["chart_a_id"]], items[p["chart_b_id"]]
         resp = "".join(
             f"<li><b>{E(m)}</b>: A <span class='{'ok' if results[(m, ia['chart_id'])].correct else 'bad'}'>{E(str(results[(m, ia['chart_id'])].response)[:80])}</span>"
@@ -156,7 +162,7 @@ def build_report(data_dir, out_dir, log=print) -> Path:
             for m in sorted(res.model.unique()))
         s.append(f"<div class='card'><b>{E(p['factor'])}</b>: {E(FACTORS[p['factor']].labels[p['level_a']])} (A) \u2192 "
                  f"{E(FACTORS[p['factor']].labels[p['level_b']])} (B) &nbsp; <small>{E(p['pair_id'])}</small>"
-                 f"<div class='gal'><img src='img/{E(ia['chart_id'])}.png'><img src='img/{E(ib['chart_id'])}.png'></div>"
+                 f"<div class='gal'><img src='img/{E(ia['chart_id'])}.{ext[ia['chart_id']]}'><img src='img/{E(ib['chart_id'])}.{ext[ib['chart_id']]}'></div>"
                  f"<p><b>Question:</b> {E(ia['question']['prompt'])}<br><b>Expected A:</b> {E(str(ia['verifier']['answer']))}"
                  f" (\u00b1{ia['tolerance']:.3g}) &nbsp; <b>Expected B:</b> {E(str(ib['verifier']['answer']))} (\u00b1{ib['tolerance']:.3g})</p>"
                  f"<ul>{resp}</ul></div>")

@@ -206,3 +206,49 @@ def test_mutation_harness_can_fail(tmp_path, monkeypatch):
     monkeypatch.setattr(mu, "cross_check", lambda *a, **k: True)
     r = mu.run_mutation(20, tmp_path)
     assert r["mutation_score"] < 1.0 and r["survivors"]
+
+
+def test_quota_classification_edge_cases():
+    from chartprobe.evaluator import _is_daily_quota
+    class E(Exception):
+        code = 429
+    assert _is_daily_quota(E("quota exceeded ... limit: 0, model: x"))          # free tier not available at all
+    assert _is_daily_quota(E("429 ... Please retry in 120.0s"))                 # not a per-minute limit
+    assert not _is_daily_quota(E("429 per minute ... Please retry in 45.0s"))
+
+
+def test_subset_hardest_and_factor_filter(tmp_path):
+    from chartprobe.factors import FACTORS
+    build_dataset(4, 8, tmp_path, log=lambda *_: None)
+    rows = evaluate(tmp_path, [MockAdapter("strong")], log=lambda *_: None, subset="hardest")
+    assert rows and all(r["factor"] == "baseline" or r["level"] == FACTORS[r["factor"]].n_levels - 1 for r in rows)
+    assert len(rows) < len(read_jl(tmp_path / "items.jsonl")) / 2
+    rows = evaluate(tmp_path, [MockAdapter("strong")], log=lambda *_: None, subset="hardest",
+                    factors=["font_size"])
+    assert {r["factor"] for r in rows} == {"baseline", "font_size"}
+    # the report must still build from a partial/subset run
+    from chartprobe.report import build_report
+    build_report(tmp_path, tmp_path / "rep", log=lambda *_: None)
+    assert (tmp_path / "rep" / "index.html").exists()
+
+
+def test_audit_works_without_cairo(tmp_path, monkeypatch):
+    import chartprobe.audit as au
+    def boom(*a, **k):
+        raise OSError("no library called cairo-2 was found")
+    monkeypatch.setattr(au, "svg_to_png", boom)
+    build_dataset(3, 4, tmp_path, log=lambda *_: None)
+    out = au.make_audit(tmp_path, n=5, seed=0, log=lambda *_: None)
+    assert list((out / "img").glob("*.svg")) and "img/" in (out / "audit.html").read_text()
+
+
+def test_report_builds_without_cairo(tmp_path, monkeypatch):
+    import chartprobe.report as rp
+    from chartprobe.cli import main
+    d = tmp_path / "d"
+    main(["demo", "--out", str(d), "--n-trials", "4"])
+    def boom(*a, **k):
+        raise OSError("no library called cairo-2 was found")
+    monkeypatch.setattr(rp, "svg_to_png", boom)
+    rp.build_report(d, tmp_path / "rep", log=lambda *_: None)
+    assert (tmp_path / "rep" / "index.html").exists()

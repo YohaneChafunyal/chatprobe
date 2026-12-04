@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import threading
 import time
 from abc import ABC, abstractmethod
@@ -13,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
-from tenacity import retry, retry_if_exception, stop_after_attempt
+from tenacity import retry, retry_if_exception, stop_after_attempt, stop_after_delay
 
 from .factors import FACTORS
 from .pairs import read_jl
@@ -225,10 +226,10 @@ def _wait_strategy(retry_state) -> float:
 def _is_daily_quota(exc: BaseException) -> bool:
     """A quota that will not reset within minutes (per-day cap, or a 'retry in 21h48m' hint)."""
     msg = str(exc).lower()
-    if "per day" in msg or "perday" in msg or re.search(r"retry in \d+h", msg):
+    if "per day" in msg or "perday" in msg or re.search(r"retry in \d+h", msg) or "limit: 0" in msg:
         return True
     m = re.search(r"retry in ([\d.]+)\s*s", msg)
-    return bool(m and float(m.group(1)) > 300)
+    return bool(m and float(m.group(1)) > 90)      # a per-minute limit never asks for more than ~60 s
 
 
 def _transient(exc: BaseException) -> bool:
@@ -240,8 +241,13 @@ def _transient(exc: BaseException) -> bool:
     return not (isinstance(code, int) and code in (400, 401, 403, 404))
 
 
-@retry(retry=retry_if_exception(_transient), wait=_wait_strategy,
-       stop=stop_after_attempt(8), reraise=True)
+def _log_retry(rs) -> None:
+    exc = rs.outcome.exception()
+    print(f"  retry #{rs.attempt_number} in {rs.next_action.sleep:.0f}s after: {str(exc)[:140]}", flush=True)
+
+
+@retry(retry=retry_if_exception(_transient), wait=_wait_strategy, before_sleep=_log_retry,
+       stop=(stop_after_attempt(8) | stop_after_delay(300)), reraise=True)
 def _call(adapter: ModelAdapter, png: bytes, prompt: str) -> str:
     lim = getattr(adapter, "_limiter", None)
     if lim is not None:
@@ -255,13 +261,27 @@ def _cache_path(root: Path, model: str, sha: str, prompt: str) -> Path:
 
 
 def evaluate(data_dir, adapters: list[ModelAdapter], concurrency: int = 8, log=print,
-             rpm: float | None = None, max_calls: int | None = None) -> list[dict]:
+             rpm: float | None = None, max_calls: int | None = None,
+             subset: str = "all", factors: list[str] | None = None) -> list[dict]:
+    """subset='hardest' evaluates only the baseline and the hardest level of each factor (a call-budget
+    saver for free API tiers); ``factors`` restricts the run to those factors. Baseline is always kept."""
     data = Path(data_dir)
     if rpm:
         for a in adapters:
             if not isinstance(a, MockAdapter):
                 a._limiter = RateLimiter(rpm)
     items = read_jl(data / "items.jsonl")
+    if subset not in ("all", "hardest"):
+        raise ValueError("subset must be 'all' or 'hardest'")
+
+    def wanted(it: dict) -> bool:
+        if it["factor"] == "baseline":
+            return True
+        if factors and it["factor"] not in factors:
+            return False
+        return subset == "all" or it["level"] == FACTORS[it["factor"]].n_levels - 1
+
+    items = [it for it in items if wanted(it)]
     pair_ids: dict[str, list[str]] = {}
     for p in read_jl(data / "pairs.jsonl"):
         for c in (p["chart_a_id"], p["chart_b_id"]):
@@ -285,6 +305,7 @@ def evaluate(data_dir, adapters: list[ModelAdapter], concurrency: int = 8, log=p
         raise RuntimeError("two different charts rendered to identical PNGs; the cache and mock "
                            "truth table are keyed by image hash, so this would corrupt results")
 
+    progress = {"done": 0}
     stop = threading.Event()                 # set when a daily quota is hit
     budget = {"used": 0}
     budget_lock = threading.Lock()
@@ -322,6 +343,10 @@ def evaluate(data_dir, adapters: list[ModelAdapter], concurrency: int = 8, log=p
             cp.write_text(json.dumps(c))
         ok, ans, diff = parse_answer(c["response"])
         correct = bool(ok and score(it, ans))
+        with budget_lock:
+            progress["done"] += 1
+            print(f"[{progress['done']}/{len(jobs)}] {a.name} {it['chart_id']} "
+                  f"{'ok' if correct else 'wrong'}{' (cached)' if c['cached'] else ''}", flush=True)
         return {"model": a.name, "trial_id": it["trial"], "item_id": it["item_id"],
                 "chart_id": it["chart_id"], "pair_ids": pair_ids.get(it["chart_id"], []),
                 "factor": it["factor"], "level": it["level"], "factors": it["factors"],

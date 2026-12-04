@@ -6,6 +6,7 @@ import hashlib
 import html
 import json
 import random
+import shutil
 import tempfile
 from collections import defaultdict
 from pathlib import Path
@@ -61,9 +62,15 @@ def make_audit(data_dir, n: int = 30, seed: int = 0, log=print) -> Path:
     out = d / "audit"
     (out / "img").mkdir(parents=True, exist_ok=True)
     rows = []
+    fallback = False
     for i, it in enumerate(picked, 1):
-        svg_to_png(d / it["svg"], out / "img" / f"{it['chart_id']}.png")
-        rows.append(f"<tr><td>{i}</td><td><img src='img/{html.escape(it['chart_id'])}.png' width='520'></td>"
+        ext = "png"
+        try:
+            svg_to_png(d / it["svg"], out / "img" / f"{it['chart_id']}.png")
+        except Exception:               # no Cairo library on this machine: show the SVG directly (same drawing)
+            shutil.copy(d / it["svg"], out / "img" / f"{it['chart_id']}.svg")
+            ext, fallback = "svg", True
+        rows.append(f"<tr><td>{i}</td><td><img src='img/{html.escape(it['chart_id'])}.{ext}' width='520'></td>"
                     f"<td><code>{html.escape(it['chart_id'])}</code><br><br>{html.escape(it['question']['prompt'])}</td></tr>")
     (out / "audit.html").write_text(
         "<!doctype html><meta charset='utf-8'><title>ChartProbe manual audit</title>"
@@ -77,6 +84,8 @@ def make_audit(data_dir, n: int = 30, seed: int = 0, log=print) -> Path:
         w.writerow(["item_id", "my_answer", "ambiguous", "notes"])
         for it in picked:
             w.writerow([it["chart_id"], "", "", ""])
+    if fallback:
+        log("note: Cairo not available here, so the sheet shows the SVG files directly (same charts).")
     log(f"audit sheet: {out / 'audit.html'}  |  fill in: {out / 'answers.csv'}  |  then run: chartprobe audit-score")
     return out
 
