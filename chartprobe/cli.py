@@ -10,7 +10,8 @@ from pathlib import Path
 
 def cmd_generate(a):
     from .pairs import build_dataset
-    build_dataset(a.n_trials, a.seed, a.out, interaction=a.interaction, with_diff=a.with_diff)
+    build_dataset(a.n_trials, a.seed, a.out, interaction=a.interaction, with_diff=a.with_diff,
+                  baseline_labels=a.baseline_labels)
     _write_environment(Path(a.out))
 
 
@@ -137,6 +138,8 @@ def main(argv=None):
     g.add_argument("--seed", type=int, default=123); g.add_argument("--out", default="data/")
     g.add_argument("--interaction", action="store_true", help="also build the optional two-factor interaction pair")
     g.add_argument("--with-diff", action="store_true", help="compare questions also ask 'by how much'")
+    g.add_argument("--baseline-labels", choices=["all", "none"], default="all",
+                   help="'none' = no printed values on any chart (the model must estimate from the axis)")
     g.set_defaults(fn=cmd_generate)
     v = sp.add_parser("verify"); v.add_argument("--data", default="data/"); v.set_defaults(fn=cmd_verify)
     e = sp.add_parser("evaluate"); e.add_argument("--data", default="data/")

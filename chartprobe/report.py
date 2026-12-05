@@ -105,6 +105,11 @@ def build_report(data_dir, out_dir, log=print) -> Path:
              f"{n_models} model(s), {len(res)} graded answers. Ground truth for scoring is the "
              f"<b>SVG verifier's</b> recovered answer, not the generator's.</p>")
 
+    arm = D["health"].get("baseline_labels", "all")
+    s.append("<p><b>Chart regime:</b> " + ("baseline charts print the value on every bar/point (models can read a number; "
+             "the data_labels factor then removes them)." if arm == "all" else
+             "<b>no chart prints values</b>: models must estimate from the axis, so the other factors are tested "
+             "without the printed-number shortcut (the data_labels factor is not applicable).") + "</p>")
     s.append("<h2>Why this matters</h2><p>Dashboards are where decisions get made: revenue by region, "
              "incident counts, forecast vs actual. AI assistants are increasingly asked to read them, and the "
              "failures are quiet: a model that misreads a bar by one tick, or counts the wrong number of "

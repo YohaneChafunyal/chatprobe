@@ -288,3 +288,23 @@ def test_isolated_failures_are_skipped_not_fatal(tmp_path, monkeypatch):
     assert len(rows) == n - 1                                 # exactly one chart skipped, run completed
     rows = evaluate(tmp_path, [MockAdapter("strong")], log=lambda *_: None)
     assert len(rows) == n                                     # the skipped chart is picked up next run
+
+
+def test_no_labels_arm(tmp_path):
+    from chartprobe.generator import base_dataset, generate
+    from chartprobe.questions import make_question
+    from chartprobe.pairs import conditions
+    q = make_question(4, "read_value", base_dataset(4))
+    a, _ = generate(4, "bar", {}, q, tmp_path, baseline_labels="all")
+    n, _ = generate(4, "bar", {}, q, tmp_path, baseline_labels="none")
+    assert "datalabel" in a.read_text() and "datalabel" not in n.read_text()
+    assert a.name != n.name and n.name.endswith("-nolabels.svg")
+    assert "data_labels" not in {c[0] for c in conditions(False, "bar", "none")}
+    build_dataset(3, 5, tmp_path / "d", log=lambda *_: None, baseline_labels="none")
+    items = read_jl(tmp_path / "d" / "items.jsonl")
+    assert items and all(i["arm"] == "none" and i["factor"] != "data_labels" for i in items)
+    assert not any("datalabel" in (tmp_path / "d" / i["svg"]).read_text() for i in items)
+    rows = evaluate(tmp_path / "d", [MockAdapter("strong")], log=lambda *_: None)
+    from chartprobe.report import build_report
+    build_report(tmp_path / "d", tmp_path / "rep", log=lambda *_: None)
+    assert "no chart prints values" in (tmp_path / "rep" / "index.html").read_text()

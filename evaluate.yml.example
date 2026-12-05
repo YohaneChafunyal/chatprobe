@@ -14,6 +14,9 @@ on:
       max_calls:
         description: "Max NEW API calls this run (stay under the daily free-tier cap)"
         default: "16"
+      baseline_labels:
+        description: "'none' = no printed values on charts (recommended: forces estimation from the axis); 'all' = values printed"
+        default: "none"
       subset:
         description: "'hardest' = baseline + hardest level per factor only (about 3x more trials per call); 'all' = full ladders"
         default: "hardest"
@@ -35,7 +38,8 @@ jobs:
       - run: python -m pip install -e ".[all]"
       - env:
           NT: ${{ inputs.n_trials || '12' }}
-        run: chartprobe generate --n-trials "$NT" --seed 123 --out data/
+          ARM: ${{ inputs.baseline_labels || 'none' }}
+        run: chartprobe generate --n-trials "$NT" --seed 123 --baseline-labels "$ARM" --out data/
       - run: chartprobe verify --data data/
       # Answers already paid for in earlier runs are restored; only missing ones are requested.
       - uses: actions/cache/restore@v4

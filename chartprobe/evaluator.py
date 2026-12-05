@@ -96,7 +96,7 @@ class GeminiAdapter(ModelAdapter):
         r = self.client.models.generate_content(
             model=self.model,
             contents=[t.Part.from_bytes(data=image_png, mime_type="image/png"), prompt],
-            config=t.GenerateContentConfig(temperature=0, max_output_tokens=200))
+            config=t.GenerateContentConfig(temperature=0, max_output_tokens=1024))
         u = getattr(r, "usage_metadata", None)
         if u:
             self._set_usage(u.prompt_token_count, u.candidates_token_count)

@@ -52,6 +52,7 @@ class ChartSpec(BaseModel):
     distractor: list[float]
     decimals: int
     shown_n: int
+    baseline_labels: str = "all"     # 'all' or 'none': whether the BASELINE chart prints values on the marks
     axis: dict
     question: Optional[QuestionSpec] = None
     intended: Optional[dict] = None  # generator-side expected answer (verifier never reads this)

@@ -3,8 +3,8 @@ on:
   workflow_dispatch:
     inputs:
       n_trials:
-        description: "Trials (about 19 charts each). Keep the SAME value across days"
-        default: "5"
+        description: "Trials. Keep the SAME value across days (more trials = more pairs; 12+ recommended in hardest mode)"
+        default: "12"
       models:
         description: "Space-separated provider:model list"
         default: "gemini:gemini-3.8-flash"
@@ -14,6 +14,15 @@ on:
       max_calls:
         description: "Max NEW API calls this run (stay under the daily free-tier cap)"
         default: "16"
+      baseline_labels:
+        description: "'none' = no printed values on charts (recommended: forces estimation from the axis); 'all' = values printed"
+        default: "none"
+      subset:
+        description: "'hardest' = baseline + hardest level per factor only (about 3x more trials per call); 'all' = full ladders"
+        default: "hardest"
+      factors:
+        description: "Optional: space-separated factors to test (blank = all). e.g. font_size axis_truncation data_labels"
+        default: ""
   # Optional: uncomment to continue automatically once a day until all answers are cached.
   # schedule:
   #   - cron: "30 6 * * *"
@@ -28,8 +37,9 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libcairo2 fonts-dejavu-core
       - run: python -m pip install -e ".[all]"
       - env:
-          NT: ${{ inputs.n_trials || '5' }}
-        run: chartprobe generate --n-trials "$NT" --seed 123 --out data/
+          NT: ${{ inputs.n_trials || '12' }}
+          ARM: ${{ inputs.baseline_labels || 'none' }}
+        run: chartprobe generate --n-trials "$NT" --seed 123 --baseline-labels "$ARM" --out data/
       - run: chartprobe verify --data data/
       # Answers already paid for in earlier runs are restored; only missing ones are requested.
       - uses: actions/cache/restore@v4
@@ -41,11 +51,13 @@ jobs:
           MODELS: ${{ inputs.models || 'gemini:gemini-3.8-flash' }}
           RPM: ${{ inputs.rpm || '4' }}
           MAXC: ${{ inputs.max_calls || '16' }}
+          SUBSET: ${{ inputs.subset || 'hardest' }}
+          FACTORS: ${{ inputs.factors }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           PYTHONUNBUFFERED: "1"
-        run: chartprobe evaluate --data data/ --models $MODELS --rpm "$RPM" --concurrency 2 --max-calls "$MAXC"
+        run: chartprobe evaluate --data data/ --models $MODELS --rpm "$RPM" --concurrency 2 --max-calls "$MAXC" --subset "$SUBSET" ${FACTORS:+--factors $FACTORS}
       - uses: actions/cache/save@v4
         if: always()
         with:

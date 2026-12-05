@@ -67,10 +67,12 @@ def compute_axis(values: list[float], trunc_frac: float, target_ticks: int = 6) 
     return {"min": round(amin, 6), "max": round(amax, 6), "step": round(step, 6)}
 
 
-def make_chart_id(chart_type: str, seed: int, qtype: str | None, factors: dict[str, int]) -> str:
+def make_chart_id(chart_type: str, seed: int, qtype: str | None, factors: dict[str, int],
+                  baseline_labels: str = "all") -> str:
     f = canonical(factors)
     tag = "+".join(f"{k}{v}" for k, v in f.items()) or "base"
-    return f"{chart_type}-s{seed}-{(qtype or 'plain')}-{tag}"
+    suffix = "-nolabels" if baseline_labels == "none" else ""
+    return f"{chart_type}-s{seed}-{(qtype or 'plain')}-{tag}{suffix}"
 
 
 def _n(x: float) -> str:
@@ -184,13 +186,20 @@ def draw_svg(chart_type: str, cats: list[str], vals: list[float], dis: list[floa
 
 
 def generate(seed: int, chart_type: str, factors: dict[str, int] | None = None,
-             question: QuestionSpec | None = None, out_dir: str | Path = "data/charts"
-             ) -> tuple[Path, Path]:
-    """Write <chart_id>.svg and <chart_id>.json; same arguments -> byte-identical files."""
+             question: QuestionSpec | None = None, out_dir: str | Path = "data/charts",
+             baseline_labels: str = "all") -> tuple[Path, Path]:
+    """Write <chart_id>.svg and <chart_id>.json; same arguments -> byte-identical files.
+
+    baseline_labels='none' draws the baseline (and every factor chart except the data_labels factor)
+    WITHOUT printed values, so a model must estimate from the axis instead of reading a number."""
+    if baseline_labels not in ("all", "none"):
+        raise ValueError("baseline_labels must be 'all' or 'none'")
     if chart_type not in ("bar", "line"):
         raise ValueError(f"unknown chart type {chart_type!r}")
     factors = canonical(factors or {})
     params = apply_factors(factors)
+    if baseline_labels == "none" and "data_labels" not in factors:
+        params.data_labels = "none"
     ds = base_dataset(seed)
     n = params.n_categories
     cats, vals = ds["categories"][:n], ds["values"][:n]
@@ -198,7 +207,7 @@ def generate(seed: int, chart_type: str, factors: dict[str, int] | None = None,
     thr = question.threshold if question is not None else None
     svg = draw_svg(chart_type, cats, vals, ds["distractor"], params, axis, ds["decimals"], thr)
 
-    cid = make_chart_id(chart_type, seed, question.qtype if question else None, factors)
+    cid = make_chart_id(chart_type, seed, question.qtype if question else None, factors, baseline_labels)
     intended = None
     if question is not None:
         intended = {"type": question.qtype,
@@ -206,7 +215,7 @@ def generate(seed: int, chart_type: str, factors: dict[str, int] | None = None,
                     "tolerance": axis["step"] / 2.0}
     spec = ChartSpec(chart_id=cid, seed=int(seed), chart_type=chart_type, factors=factors,
                      categories=ds["categories"], values=ds["values"], distractor=ds["distractor"],
-                     decimals=ds["decimals"], shown_n=n, axis=axis, question=question,
+                     decimals=ds["decimals"], shown_n=n, baseline_labels=baseline_labels, axis=axis, question=question,
                      intended=intended)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)

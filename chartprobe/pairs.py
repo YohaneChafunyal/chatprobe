@@ -30,6 +30,8 @@ def guard_one_factor(spec_a, spec_b, allowed: int = 1) -> None:
     """Raise unless the two spec files differ in exactly ``allowed`` factor(s) and share all data."""
     a = json.loads(Path(spec_a).read_text())
     b = json.loads(Path(spec_b).read_text())
+    if a.get("baseline_labels", "all") != b.get("baseline_labels", "all"):
+        raise PairGuardError(f"pair mixes baseline label settings: {a['chart_id']} vs {b['chart_id']}")
     for key in ("seed", "chart_type", "categories", "values", "distractor", "decimals",
                 "question"):
         if a[key] != b[key]:
@@ -46,7 +48,8 @@ def guard_one_factor(spec_a, spec_b, allowed: int = 1) -> None:
         raise PairGuardError("category count differs without label_clutter changing")
 
 
-def conditions(interaction: bool = False, chart_type: str = "bar") -> list[tuple[str, int, dict]]:
+def conditions(interaction: bool = False, chart_type: str = "bar",
+               baseline_labels: str = "all") -> list[tuple[str, int, dict]]:
     """[(factor_name, level, factors_dict)], baseline first. Factors that cannot change the
     image for this chart type (bar_gap on a line chart) are skipped: identical images would
     make a meaningless pair."""
@@ -54,6 +57,8 @@ def conditions(interaction: bool = False, chart_type: str = "bar") -> list[tuple
     for name, f in FACTORS.items():
         if chart_type not in f.chart_types:
             continue
+        if baseline_labels == "none" and name == "data_labels":
+            continue                     # no labels anywhere: this factor cannot vary in this arm
         for lvl in range(1, f.n_levels):
             out.append((name, lvl, {name: lvl}))
     if interaction and chart_type == "bar":
@@ -67,7 +72,7 @@ def trial_kind(t: int) -> tuple[str, str]:
 
 
 def build_dataset(n_trials: int, seed: int, out_dir, interaction: bool = False,
-                  with_diff: bool = False, log=print) -> dict:
+                  with_diff: bool = False, log=print, baseline_labels: str = "all") -> dict:
     out = Path(out_dir)
     charts = out / "charts"
     if out.exists():
@@ -85,10 +90,10 @@ def build_dataset(n_trials: int, seed: int, out_dir, interaction: bool = False,
             ds = base_dataset(sub)
             q = make_question(sub, qtype, ds, with_diff=with_diff)
             trial_items, bad, written, seen = [], False, [], {}
-            for factor, lvl, fd in conditions(interaction, chart_type):
+            for factor, lvl, fd in conditions(interaction, chart_type, baseline_labels):
                 key = f"{factor}:{lvl}"
                 attempts[key] += 1
-                svg, spec = generate(sub, chart_type, fd, q, charts)
+                svg, spec = generate(sub, chart_type, fd, q, charts, baseline_labels=baseline_labels)
                 written += [svg, spec]
                 res = verify_svg(svg, q.verifier_view())
                 body = svg.read_text()
@@ -105,7 +110,7 @@ def build_dataset(n_trials: int, seed: int, out_dir, interaction: bool = False,
                 cross_check(res, spec)        # raises CrossCheckError on any disagreement
                 trial_items.append({
                     "item_id": svg.stem, "chart_id": svg.stem, "trial": t, "sub_seed": sub,
-                    "chart_type": chart_type, "qtype": qtype, "factor": factor, "level": lvl,
+                    "chart_type": chart_type, "qtype": qtype, "arm": baseline_labels, "factor": factor, "level": lvl,
                     "factors": fd, "question": q.model_dump(), "svg": f"charts/{svg.name}",
                     "spec": f"charts/{spec.name}", "verifier": res.to_dict(),
                     "tolerance": res.tolerance})
@@ -116,6 +121,8 @@ def build_dataset(n_trials: int, seed: int, out_dir, interaction: bool = False,
             by = {(i["factor"], i["level"]): i for i in trial_items}
             for name, f in FACTORS.items():
                 if chart_type not in f.chart_types:
+                    continue
+                if baseline_labels == "none" and name == "data_labels":
                     continue
                 spans = [(l, l + 1, "adjacent") for l in range(f.n_levels - 1)]
                 if f.n_levels > 2:
@@ -147,7 +154,8 @@ def build_dataset(n_trials: int, seed: int, out_dir, interaction: bool = False,
     _jl(out / "pairs.jsonl", pairs)
     _jl(out / "rejected.jsonl", rejected)
     health = {"attempts": dict(attempts), "rejects": dict(rejects), "n_trials": n_trials,
-              "skipped_trials": skipped, "cross_check_mismatches": 0, "seed": seed}
+              "skipped_trials": skipped, "cross_check_mismatches": 0, "seed": seed,
+              "baseline_labels": baseline_labels}
     (out / "health.json").write_text(json.dumps(health, indent=1))
     log(f"generated {len(items)} charts, {len(pairs)} pairs, {len(rejected)} rejections")
     return health
