@@ -252,3 +252,39 @@ def test_report_builds_without_cairo(tmp_path, monkeypatch):
     monkeypatch.setattr(rp, "svg_to_png", boom)
     rp.build_report(d, tmp_path / "rep", log=lambda *_: None)
     assert (tmp_path / "rep" / "index.html").exists()
+
+
+def test_service_outage_skips_and_stops_then_resumes(tmp_path, monkeypatch):
+    """Google returning 503s / dropped connections must not crash the run; progress is kept."""
+    import chartprobe.evaluator as ev
+    monkeypatch.setattr(ev, "_WAIT_SCALE", 0)                 # retry loops run instantly in the test
+
+    class Down(MockAdapter):
+        def ask(self, png, prompt):
+            raise ConnectionError("Server disconnected without sending a response.")
+
+    build_dataset(3, 11, tmp_path, log=lambda *_: None)
+    rows = evaluate(tmp_path, [Down("strong")], concurrency=1, log=lambda *_: None)
+    assert rows == []                                         # nothing answered, but no crash
+    rows = evaluate(tmp_path, [MockAdapter("strong")], log=lambda *_: None, max_calls=6)
+    assert len(rows) == 6                                     # next run continues normally
+
+
+def test_isolated_failures_are_skipped_not_fatal(tmp_path, monkeypatch):
+    import chartprobe.evaluator as ev
+    monkeypatch.setattr(ev, "_WAIT_SCALE", 0)
+
+    class Flaky(MockAdapter):
+        calls = 0
+        def ask(self, png, prompt):
+            Flaky.calls += 1
+            if Flaky.calls <= 8:                              # first item fails all 8 attempts, then service recovers
+                raise ConnectionError("503 UNAVAILABLE high demand")
+            return super().ask(png, prompt)
+
+    build_dataset(2, 12, tmp_path, log=lambda *_: None)
+    n = len(read_jl(tmp_path / "items.jsonl"))
+    rows = evaluate(tmp_path, [Flaky("strong")], concurrency=1, log=lambda *_: None)
+    assert len(rows) == n - 1                                 # exactly one chart skipped, run completed
+    rows = evaluate(tmp_path, [MockAdapter("strong")], log=lambda *_: None)
+    assert len(rows) == n                                     # the skipped chart is picked up next run

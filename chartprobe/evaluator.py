@@ -85,7 +85,11 @@ class GeminiAdapter(ModelAdapter):
         from google import genai  # lazy
         from google.genai import types
         self.model, self.name, self._types = model, f"gemini:{model}", types
-        self.client = genai.Client(api_key=_need_key("GEMINI_API_KEY", "GOOGLE_API_KEY"))
+        key = _need_key("GEMINI_API_KEY", "GOOGLE_API_KEY")
+        try:                                   # 90 s per request (milliseconds); older SDKs may not accept it
+            self.client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=90_000))
+        except Exception:
+            self.client = genai.Client(api_key=key)
 
     def ask(self, image_png, prompt):
         t = self._types
@@ -214,13 +218,16 @@ class RateLimiter:
             time.sleep(start - now)
 
 
+_WAIT_SCALE = 1.0          # tests set this to 0 so retry loops do not really sleep
+
+
 def _wait_strategy(retry_state) -> float:
     """Honour the server's 'retry in 18.3s' hint (429s); otherwise exponential backoff."""
     exc = retry_state.outcome.exception()
     m = re.search(r"retry in ([\d.]+)\s*s", str(exc), re.I)
     if m:
-        return min(float(m.group(1)) + 2.0, 120.0)
-    return min(2.0 ** retry_state.attempt_number, 60.0)
+        return min(float(m.group(1)) + 2.0, 120.0) * _WAIT_SCALE
+    return min(2.0 ** retry_state.attempt_number, 60.0) * _WAIT_SCALE
 
 
 def _is_daily_quota(exc: BaseException) -> bool:
@@ -306,7 +313,9 @@ def evaluate(data_dir, adapters: list[ModelAdapter], concurrency: int = 8, log=p
                            "truth table are keyed by image hash, so this would corrupt results")
 
     progress = {"done": 0}
-    stop = threading.Event()                 # set when a daily quota is hit
+    stop = threading.Event()                 # set when a daily quota is hit or the service is down
+    why = {"reason": None}
+    fails = {"total": 0, "streak": 0}
     budget = {"used": 0}
     budget_lock = threading.Lock()
 
@@ -332,9 +341,21 @@ def evaluate(data_dir, adapters: list[ModelAdapter], concurrency: int = 8, log=p
                     text = _call(a, pngs[it["chart_id"]], prompt + RETRY_SUFFIX)
             except Exception as e:
                 if _is_daily_quota(e):
+                    why["reason"] = "quota"
                     stop.set()
                     return None
+                if _transient(e):            # overloaded / disconnected even after retries: skip, keep going
+                    with budget_lock:
+                        fails["total"] += 1
+                        fails["streak"] += 1
+                        print(f"  giving up on {it['chart_id']} for now: {type(e).__name__}: {str(e)[:110]}", flush=True)
+                        if fails["streak"] >= 3:      # circuit breaker: the service is down, stop burning time
+                            why["reason"] = why["reason"] or "outage"
+                            stop.set()
+                    return None
                 raise
+            with budget_lock:
+                fails["streak"] = 0
             usage = a.pop_usage()
             c = {"response": text, "latency": round(time.time() - t0, 3), "retried": retried,
                  "tokens_in": usage[0] if usage else None, "tokens_out": usage[1] if usage else None,
@@ -363,7 +384,13 @@ def evaluate(data_dir, adapters: list[ModelAdapter], concurrency: int = 8, log=p
     rows = [r for r in rows if r is not None]
     log(f"{len(rows)} answers available ({budget['used']} new API calls this run); "
         f"{skipped} not attempted yet")
-    if stop.is_set():
+    if fails["total"]:
+        log(f"{fails['total']} call(s) failed with temporary service errors and were skipped; "
+            "they are retried the next time you run the same command.")
+    if stop.is_set() and why["reason"] == "outage":
+        log("SERVICE UNSTABLE: stopped after 3 failures in a row. Progress is saved in the cache. "
+            "Run the same command again later and it will continue where it stopped.")
+    elif stop.is_set():
         log("DAILY QUOTA REACHED: progress is saved in the cache. Run the same command again after "
             "the quota resets and it will continue where it stopped.")
     elif skipped:
