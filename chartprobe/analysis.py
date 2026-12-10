@@ -5,13 +5,22 @@ import math
 from pathlib import Path
 
 import pandas as pd
-from scipy.stats import binomtest
 
 from .factors import FACTORS, level_label
 from .pairs import read_jl
 
 BREAK_DROP = 0.15       # a "breaking point" = first level >15 percentage points below baseline
 ALPHA = 0.05
+
+
+def exact_mcnemar_p(b: int, c: int) -> float:
+    """Exact two-sided McNemar p-value = two-sided binomial test of min(b,c) out of b+c at p=0.5.
+    For p=0.5 the distribution is symmetric, so p = min(1, 2 * P(X <= min(b,c)))."""
+    n, k = b + c, min(b, c)
+    if n == 0:
+        return 1.0
+    tail = sum(math.comb(n, i) for i in range(k + 1)) / 2 ** n
+    return min(1.0, 2 * tail)
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
@@ -86,14 +95,18 @@ def paired_table(res: pd.DataFrame, pairs: list[dict]) -> pd.DataFrame:
                                      "a_wrong_b_right": 0})
             c["both_right" if a and b else "both_wrong" if not a and not b else
               "a_right_b_wrong" if a else "a_wrong_b_right"] += 1
+    cols = ["model", "factor", "level_a", "level_b", "kind", "label_a", "label_b", "n", "both_right",
+            "both_wrong", "a_right_b_wrong", "a_wrong_b_right", "p", "harmful"]
     rows = []
     for (model, fac, la, lb, kind), c in agg.items():
         b_, c_ = c["a_right_b_wrong"], c["a_wrong_b_right"]
-        p = binomtest(b_, b_ + c_, 0.5).pvalue if b_ + c_ else 1.0        # exact McNemar
+        p = exact_mcnemar_p(b_, c_)                                          # exact McNemar
         n = sum(c.values())
         rows.append({"model": model, "factor": fac, "level_a": la, "level_b": lb, "kind": kind,
                      "label_a": level_label(fac, la), "label_b": level_label(fac, lb), "n": n,
                      **c, "p": p, "harmful": b_ > c_ and p < ALPHA})
+    if not rows:          # no pair has answers for BOTH charts yet (small pilot): empty but well-formed table
+        return pd.DataFrame(columns=cols)
     return pd.DataFrame(rows).sort_values(["model", "factor", "level_a", "level_b"]).reset_index(drop=True)
 
 

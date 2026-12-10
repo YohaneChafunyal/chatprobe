@@ -1,0 +1,34 @@
+name: audit
+# Builds the blind audit sheet on GitHub, so nothing has to be installed on your computer.
+on:
+  workflow_dispatch:
+    inputs:
+      n_trials:
+        description: "Must match the evaluate runs"
+        default: "12"
+      baseline_labels:
+        description: "Must match the evaluate runs (none or all)"
+        default: "none"
+      n:
+        description: "Charts to audit"
+        default: "30"
+jobs:
+  sheet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y libcairo2 fonts-dejavu-core
+      - run: python -m pip install -e .
+      - env:
+          NT: ${{ inputs.n_trials }}
+          ARM: ${{ inputs.baseline_labels }}
+          N: ${{ inputs.n }}
+        run: |
+          chartprobe generate --n-trials "$NT" --seed 123 --baseline-labels "$ARM" --out data/
+          chartprobe audit --data data/ --n "$N"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audit-sheet
+          path: data/audit

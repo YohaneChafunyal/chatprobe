@@ -308,3 +308,37 @@ def test_no_labels_arm(tmp_path):
     from chartprobe.report import build_report
     build_report(tmp_path / "d", tmp_path / "rep", log=lambda *_: None)
     assert "no chart prints values" in (tmp_path / "rep" / "index.html").read_text()
+
+
+def test_small_sample_banner_for_real_models(tmp_path):
+    """A real (non-mock) model with few pairs must get a loud small-sample warning."""
+    import json
+    from chartprobe.report import build_report
+    build_dataset(3, 21, tmp_path, log=lambda *_: None)
+    rows = evaluate(tmp_path, [MockAdapter("strong")], log=lambda *_: None)
+    for r in rows:
+        r["model"] = "gemini:test"
+    (tmp_path / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    build_report(tmp_path, tmp_path / "rep", log=lambda *_: None)
+    html = (tmp_path / "rep" / "index.html").read_text()
+    assert "SMALL SAMPLE" in html and "DEMO REPORT" not in html
+
+
+def test_exact_mcnemar_matches_scipy():
+    from scipy.stats import binomtest
+    from chartprobe.analysis import exact_mcnemar_p
+    for n in range(0, 41):
+        for b in range(n + 1):
+            want = binomtest(b, n, 0.5).pvalue if n else 1.0
+            assert abs(exact_mcnemar_p(b, n - b) - want) < 1e-9, (b, n)
+
+
+def test_report_with_answers_but_no_complete_pair(tmp_path):
+    """A pilot with a single answered chart has no complete pair; the report must still build."""
+    from chartprobe.report import build_report
+    build_dataset(2, 31, tmp_path, log=lambda *_: None)
+    rows = evaluate(tmp_path, [MockAdapter("strong")], log=lambda *_: None, max_calls=1)
+    assert len(rows) == 1
+    build_report(tmp_path, tmp_path / "rep", log=lambda *_: None)
+    html = (tmp_path / "rep" / "index.html").read_text()
+    assert "No complete pairs yet" in html

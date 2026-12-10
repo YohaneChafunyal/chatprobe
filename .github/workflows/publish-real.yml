@@ -1,0 +1,81 @@
+name: publish-real
+# Rebuilds the real-model report from the cached answers (NO model calls), adds your audit score,
+# commits results/real/ and redeploys the site. Nothing has to be installed on your computer.
+on:
+  workflow_dispatch:
+    inputs:
+      n_trials:
+        description: "Must match the evaluate runs"
+        default: "12"
+      baseline_labels:
+        description: "Must match the evaluate runs (none or all)"
+        default: "none"
+      models:
+        description: "Same model list as the evaluate runs"
+        default: "gemini:gemini-3.8-flash"
+      subset:
+        description: "Same as the evaluate runs (hardest or all)"
+        default: "hardest"
+      factors:
+        description: "Same as the evaluate runs (blank = all)"
+        default: ""
+permissions:
+  contents: write
+  actions: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y libcairo2 fonts-dejavu-core
+      - run: python -m pip install -e ".[all]"
+      - env:
+          NT: ${{ inputs.n_trials }}
+          ARM: ${{ inputs.baseline_labels }}
+        run: chartprobe generate --n-trials "$NT" --seed 123 --baseline-labels "$ARM" --out data/
+      - uses: actions/cache/restore@v4
+        with:
+          path: data/cache
+          key: eval-cache-publish-${{ github.run_id }}
+          restore-keys: eval-cache-
+      - name: Rebuild results from cached answers only (max-calls 0 = no API requests)
+        env:
+          MODELS: ${{ inputs.models }}
+          SUBSET: ${{ inputs.subset }}
+          FACTORS: ${{ inputs.factors }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          PYTHONUNBUFFERED: "1"
+        run: chartprobe evaluate --data data/ --models $MODELS --max-calls 0 --subset "$SUBSET" ${FACTORS:+--factors $FACTORS}
+      - name: Score your blind audit (if you uploaded results/real/audit/answers.csv)
+        run: |
+          if [ -f results/real/audit/answers.csv ]; then
+            mkdir -p data/audit
+            cp results/real/audit/answers.csv data/audit/answers.csv
+            chartprobe audit-score --data data/
+            cp data/audit/audit_result.json results/real/audit_result.json
+          else
+            echo "No results/real/audit/answers.csv yet: the report will have no manual-check line."
+          fi
+      - run: chartprobe report --data data/ --out results/real/report
+      - name: Commit results/real
+        run: |
+          mkdir -p results/real
+          cp data/results.jsonl data/items.jsonl data/pairs.jsonl data/rejected.jsonl data/health.json results/real/
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -f results/real
+          git commit -m "Update real-model results" || echo "nothing new to commit"
+          git push
+      - name: Redeploy the site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run ci.yml --ref main
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-report
+          path: results/real

@@ -105,6 +105,14 @@ def build_report(data_dir, out_dir, log=print) -> Path:
              f"{n_models} model(s), {len(res)} graded answers. Ground truth for scoring is the "
              f"<b>SVG verifier's</b> recovered answer, not the generator's.</p>")
 
+    bvh = pt[pt.kind == "baseline_vs_hardest"] if len(pt) else pt
+    n_max = int(bvh.n.max()) if len(bvh) else 0
+    if not all(m.startswith("mock:") for m in res.model.unique()) and n_max < 12:
+        s.append("<div style='background:#ffe9e0;border:1px solid #d9825b;padding:10px;margin:1em 0'>"
+                 f"<b>SMALL SAMPLE / PILOT.</b> At most {n_max} complete baseline-vs-hardest pairs per comparison so far. "
+                 f"With n pairs the smallest possible exact McNemar p-value is 2&times;0.5<sup>n</sup> "
+                 f"(= {2 * 0.5 ** max(n_max, 1):.3g} for n={n_max}), so most differences cannot reach significance. "
+                 "Read the curves and gallery as indicative only; more trials are needed for firm conclusions.</div>")
     arm = D["health"].get("baseline_labels", "all")
     s.append("<p><b>Chart regime:</b> " + ("baseline charts print the value on every bar/point (models can read a number; "
              "the data_labels factor then removes them)." if arm == "all" else
@@ -137,6 +145,9 @@ def build_report(data_dir, out_dir, log=print) -> Path:
              "differ in exactly one factor level. Outcomes: both right / both wrong / A right\u2192B wrong "
              "(<i>harm</i>) / A wrong\u2192B right. <b>Exact McNemar</b> test on the discordant counts (two-sided "
              f"binomial, p&lt;{A.ALPHA} highlighted when harm &gt; benefit). Per-test p-values are uncorrected for multiplicity.</p>")
+    if pt.empty:
+        s.append("<p><b>No complete pairs yet.</b> A pair needs a model answer for BOTH of its charts. Run more evaluation "
+                 "(the accuracy curves above already use every answer received) and rebuild this report.</p>")
     for model, lines in summ.items():
         s.append(f"<h3>{E(model)}</h3><ul>" + "".join(f"<li>{E(l)}</li>" for l in lines) + "</ul>")
     rows = [([E(r.model), E(r.factor), f"{E(r.label_a)} \u2192 {E(r.label_b)}", E(r.kind), r.n, r.both_right,

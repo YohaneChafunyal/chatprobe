@@ -20,7 +20,7 @@ def _write_environment(out: Path) -> None:
     import platform
     env = {"python": platform.python_version(), "platform": platform.platform()}
     from importlib import metadata
-    for mod in ("numpy", "pandas", "scipy", "pydantic", "cairosvg", "cairocffi", "matplotlib", "tenacity"):
+    for mod in ("numpy", "pandas", "pydantic", "cairosvg", "cairocffi", "matplotlib", "tenacity"):
         try:
             env[mod] = metadata.version(mod)
         except Exception:
