@@ -324,13 +324,31 @@ def test_small_sample_banner_for_real_models(tmp_path):
     assert "SMALL SAMPLE" in html and "DEMO REPORT" not in html
 
 
-def test_exact_mcnemar_matches_scipy():
-    from scipy.stats import binomtest
+def test_exact_mcnemar_matches_reference():
+    """Compare with an independent definition of the two-sided exact binomial test (the one scipy uses):
+    sum the probability of every outcome that is no more likely than the observed one. scipy itself is
+    optional, so it is only used as an extra check when installed."""
+    from math import comb
     from chartprobe.analysis import exact_mcnemar_p
+
+    def reference(b, c):
+        n, k = b + c, min(b, c)
+        if n == 0:
+            return 1.0
+        pobs = comb(n, k)
+        return min(1.0, sum(comb(n, i) for i in range(n + 1) if comb(n, i) <= pobs * (1 + 1e-7)) / 2 ** n)
+
+    try:
+        from scipy.stats import binomtest
+    except ImportError:
+        binomtest = None
     for n in range(0, 41):
         for b in range(n + 1):
-            want = binomtest(b, n, 0.5).pvalue if n else 1.0
-            assert abs(exact_mcnemar_p(b, n - b) - want) < 1e-9, (b, n)
+            got = exact_mcnemar_p(b, n - b)
+            assert abs(got - reference(b, n - b)) < 1e-9, (b, n)
+            if binomtest is not None and n:
+                assert abs(got - binomtest(b, n, 0.5).pvalue) < 1e-9, (b, n)
+    assert abs(exact_mcnemar_p(9, 1) - 0.021484375) < 1e-12     # the demo report's p=0.0215 for 9 vs 1
 
 
 def test_report_with_answers_but_no_complete_pair(tmp_path):
