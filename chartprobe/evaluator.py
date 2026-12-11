@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 import re
-import sys
 import threading
 import time
 from abc import ABC, abstractmethod
@@ -322,9 +321,15 @@ def evaluate(data_dir, adapters: list[ModelAdapter], concurrency: int = 8, log=p
     def one(a: ModelAdapter, it: dict):
         sha, prompt = shas[it["chart_id"]], it["question"]["prompt"]
         cp = _cache_path(cache_root, a.name, sha, prompt)
+        c = None
         if cp.exists():
-            c = json.loads(cp.read_text()); c["cached"] = True
-        else:
+            c = json.loads(cp.read_text())
+            if parse_answer(c["response"])[0]:
+                c["cached"] = True
+            else:                            # an old cached reply was cut off / malformed: ask again
+                cp.unlink(missing_ok=True)
+                c = None
+        if c is None:
             if stop.is_set():
                 return None
             with budget_lock:                # --max-calls: stay inside a daily API budget
@@ -360,7 +365,7 @@ def evaluate(data_dir, adapters: list[ModelAdapter], concurrency: int = 8, log=p
             c = {"response": text, "latency": round(time.time() - t0, 3), "retried": retried,
                  "tokens_in": usage[0] if usage else None, "tokens_out": usage[1] if usage else None,
                  "cached": False}
-            if parse_answer(c["response"])[0]:      # never cache an unparseable reply: it must be re-asked next run
+            if parse_answer(c["response"])[0]:      # never cache an unparseable reply: it is re-asked next run
                 cp.parent.mkdir(parents=True, exist_ok=True)
                 cp.write_text(json.dumps(c))
         ok, ans, diff = parse_answer(c["response"])
