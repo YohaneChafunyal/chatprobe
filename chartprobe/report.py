@@ -204,6 +204,13 @@ def build_report(data_dir, out_dir, log=print) -> Path:
         ag = "n/a" if au["agreement"] is None else f"{au['agreement']:.1%}"
         s.append(f"<p><b>Manual check:</b> a human read {au['answered']} randomly sampled charts blind; "
                  f"{au['agree']} agree with the verifier ({ag}); {au['flagged_ambiguous']} flagged ambiguous.</p>")
+    bad = res[res.parse_error] if "parse_error" in res else res.iloc[0:0]
+    if len(bad):
+        s.append("<h3>Unparseable model replies (counted as wrong)</h3><p>If these are cut-off or oddly formatted replies "
+                 "rather than real misreadings, fix the prompt or output limit before trusting the accuracy numbers.</p><ul>")
+        for r in bad.head(5).itertuples():
+            s.append(f"<li><b>{E(r.model)}</b> on <code>{E(r.chart_id)}</code>: <code>{E(str(r.response)[:300])}</code></li>")
+        s.append("</ul>")
     s.append(f"<p>Skipped trials (never built): {len(H['skipped_trials'])}. "
              f"Verifier/generator cross-check mismatches: <b>{H['cross_check_mismatches']}</b> (must be 0). "
              f"Parse errors across all answers: {int(res.parse_error.sum())}.</p></body></html>")

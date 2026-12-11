@@ -360,8 +360,9 @@ def evaluate(data_dir, adapters: list[ModelAdapter], concurrency: int = 8, log=p
             c = {"response": text, "latency": round(time.time() - t0, 3), "retried": retried,
                  "tokens_in": usage[0] if usage else None, "tokens_out": usage[1] if usage else None,
                  "cached": False}
-            cp.parent.mkdir(parents=True, exist_ok=True)
-            cp.write_text(json.dumps(c))
+            if parse_answer(c["response"])[0]:      # never cache an unparseable reply: it must be re-asked next run
+                cp.parent.mkdir(parents=True, exist_ok=True)
+                cp.write_text(json.dumps(c))
         ok, ans, diff = parse_answer(c["response"])
         correct = bool(ok and score(it, ans))
         with budget_lock:

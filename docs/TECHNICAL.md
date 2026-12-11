@@ -44,7 +44,7 @@ loose, so failures are real misreads, not rounding. The "1 px gridline-midpoint"
 (SVG to PNG), `pydantic`, `tenacity`, `pytest`; vendor SDKs `anthropic`, `openai`, `google-genai` loaded lazily.
 
 ## 7. Tools and models declared
-- **Models evaluated:** *[ `gemini:gemini-3.8-flash` .]*
+- **Models evaluated:** *[`gemini:gemini-3.8-flash` ]*
   Offline `mock:*` models exist only to demonstrate the pipeline; their results are labelled DEMO in the report.
 - **Infrastructure:** GitHub Actions (tests, demo, Docker build, optional evaluation) and GitHub Pages (demo report). API keys are read from environment variables / repository secrets only.
 

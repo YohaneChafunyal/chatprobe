@@ -23,8 +23,11 @@ def test_mock_end_to_end_and_cache(tmp_path):
     assert {r["model"] for r in rows} == {"mock:strong", "mock:weak"}
     assert all("expected" in r and "correct" in r for r in rows)
     rows2 = evaluate(tmp_path, [MockAdapter("strong"), MockAdapter("weak")], log=lambda *_: None)
-    assert all(r["cached"] for r in rows2)
-    assert [r["correct"] for r in rows] == [r["correct"] for r in rows2]
+    # parseable answers come from the cache; unparseable replies are deliberately re-asked, never cached
+    assert all(r["cached"] for r in rows2 if not r["parse_error"])
+    first = {(r["model"], r["chart_id"]): r["correct"] for r in rows if not r["parse_error"]}
+    again = {(r["model"], r["chart_id"]): r["correct"] for r in rows2 if (r["model"], r["chart_id"]) in first}
+    assert first == again
 
 
 def test_no_identical_images_in_dataset(tmp_path):
@@ -360,3 +363,23 @@ def test_report_with_answers_but_no_complete_pair(tmp_path):
     build_report(tmp_path, tmp_path / "rep", log=lambda *_: None)
     html = (tmp_path / "rep" / "index.html").read_text()
     assert "No complete pairs yet" in html
+
+
+def test_unparseable_replies_are_not_cached_and_are_shown(tmp_path):
+    from chartprobe.report import build_report
+
+    class Garbage(MockAdapter):
+        calls = 0
+        def ask(self, png, prompt):
+            Garbage.calls += 1
+            return "Sure! The value is about seventy."
+
+    build_dataset(2, 41, tmp_path, log=lambda *_: None)
+    rows = evaluate(tmp_path, [Garbage("strong")], concurrency=1, log=lambda *_: None, max_calls=2)
+    assert len(rows) == 2 and all(r["parse_error"] and not r["correct"] for r in rows)
+    assert not list((tmp_path / "cache").rglob("*.json"))              # nothing cached
+    before = Garbage.calls
+    evaluate(tmp_path, [Garbage("strong")], concurrency=1, log=lambda *_: None, max_calls=2)
+    assert Garbage.calls > before                                      # asked again, not served from cache
+    build_report(tmp_path, tmp_path / "rep", log=lambda *_: None)
+    assert "Unparseable model replies" in (tmp_path / "rep" / "index.html").read_text()
